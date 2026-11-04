@@ -34,4 +34,18 @@ void report();
 // "ok" / "mount-failed" / "open-failed" / "write-failed" / "not-mounted"
 const char *lastError();
 
+// 串口回读（v0.2.1）。卡上那份日志主机拿不到：这个口被设备的 FATFS 独占
+// （句柄常开），Windows 上连盘符都不会出现；拔卡插读卡器又要中断记录。
+// 于是留一个只读的串口出口，在监视器里敲一行命令：
+//
+//   ls             列出 /log/ 下每个文件与大小
+//   dump           回吐今天的 /log/YYYYMMDD.log
+//   dump 20261105  回吐指定日（也接受 20261105.log 或完整 /log/... 路径）
+//
+// 为什么不做「开机自动吐」：一天几千行，开机就吐会把启动日志和被回读的内容
+// 搅在一起，而没人看着的时候吐出去的数据也没人接。
+//
+// 主循环每轮调用一次；开销是一次 Serial.available()（无输入时立即返回）。
+bool poll();
+
 }  // namespace sdcard

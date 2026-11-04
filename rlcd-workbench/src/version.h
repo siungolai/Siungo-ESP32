@@ -40,13 +40,18 @@
 // `CORE_DEBUG_LEVEL`（默认 0），它被整条编成空，串口一个字都没有。凡是要给人
 // 看的日志一律走各模块自己的 `logLine()`；`ESP_LOGx` 只留给错误路径。
 //
-// v0.2.0（M11 省电，docs/adr/0025 / 0026）分三个提交落地，本文件在**第一个**
-// 提交就改成 v0.2.0 —— 与 v0.1.4 同一条规矩：「kVersion 先改，kDate 不动」。
-// kDate 仍写 2026-11-04（v0.1.6 的上板日），因为 v0.2.0 还没上板；三个提交
-// 全部上板验收过 A12 之后再动它。
+// v0.2.0（M11 省电，docs/adr/0025 / 0026）+ M12（SD 卡日志副本，docs/adr/0027）
+// 同一版固件、同一天上板：主循环改事件驱动、卡上落一份日志、开机横幅改在首次
+// 心跳重打。A13 三条全过（③ 跨零点换文件于 2026-11-05 00:00:41 实测通过）。
+// kDate 与 v0.1.6 相同（2026-11-04）不是笔误 —— 两版确实同一天上板。
+//
+// v0.2.1（本版）：卡上的日志主机读不到（这个口被设备的 FATFS 独占，Windows 上
+// 连盘符都不出现），加一个只读的串口回读命令（`dump` / `dump YYYYMMDD` / `ls`，
+// 见 sdcard.h）。功能很小，但把「卡里到底记了什么」从"拔卡插读卡器"变成一行命令。
+// kDate 填 2026-11-05（上板日）。
 #pragma once
 
 namespace ver {
-constexpr const char *kVersion = "v0.2.0";
-constexpr const char *kDate = "2026-11-04";
+constexpr const char *kVersion = "v0.2.1";
+constexpr const char *kDate = "2026-11-05";
 }  // namespace ver

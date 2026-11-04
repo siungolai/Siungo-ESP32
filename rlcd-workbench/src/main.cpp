@@ -1474,8 +1474,15 @@ void loop() {
               (unsigned)cfg::kKeyScanMs, (unsigned)cfg::kMaxYieldMs);
       // 挂载结果同样要说一遍：setup() 里那行 `[sd] mounted ...` 在 USJ 上抓不到。
       sdcard::report();
+      // v0.2.1：卡上的日志只能用串口回读（这个口被设备的 FATFS 独占，主机拿不到
+      // 盘符），所以把命令本身也打出来 —— 不然没人知道有这个开关。
+      logLine("[sd] serial cmd: dump [YYYYMMDD] | ls");
     }
   }
+
+  // v0.2.1：串口回读命令（dump / ls）。无输入时只是两次 Serial.available()，
+  // 不影响 5 ms 的让出节拍；回读本身是同步的，跑完才继续下一行代码。
+  sdcard::poll();
 
   // SD 卡台账：每 5 分钟打一行文件大小（tick 内部自己节流）。
   // 放在心跳之后，不额外占用一个 millis() 分频。

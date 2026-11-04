@@ -20,6 +20,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <strings.h>
 
 #include "clock.h"
 #include "config.h"
@@ -64,6 +65,110 @@ bool openToday() {
   }
   g_day = t.day;
   return true;
+}
+
+// ---- 串口回读（v0.2.1）----
+//
+// 见 sdcard.h 顶部的说明：卡上的日志主机拿不到，这里留一个只读出口。
+// 命令解析放在主循环里同步做（不另起任务）：回读期间别的日志本来就打不进来，
+// 输出不会和心跳/快照行交错。
+
+char g_cmd[32];
+uint8_t g_cmdLen = 0;
+
+void listLogs() {
+  File dir = SD_MMC.open("/log");
+  if (!dir || !dir.isDirectory()) {
+    Serial.println("[sd] /log 不存在或打不开");
+    return;
+  }
+  uint32_t n = 0;
+  File entry;
+  while ((entry = dir.openNextFile())) {
+    Serial.printf("[sd] %-24s %u B\r\n", entry.name(), (unsigned)entry.size());
+    entry.close();
+    ++n;
+  }
+  dir.close();
+  if (n == 0) {
+    Serial.println("[sd] /log 是空的");
+  }
+}
+
+void dumpPath(const char *path) {
+  // 先把本模块的写缓冲落盘，再把同一份文件当只读打开（maxOpenFiles=5，够用）。
+  if (g_file) {
+    g_file.flush();
+  }
+  File f = SD_MMC.open(path, FILE_READ);
+  if (!f) {
+    Serial.printf("[sd] dump: 打不开 %s\r\n", path);
+    return;
+  }
+  const size_t total = f.size();
+  Serial.printf("\r\n===== dump %s (%u B) =====\r\n", path, (unsigned)total);
+
+  // 这个口的发送是「非阻塞 + 满了就丢」的：main.cpp 里 setTxTimeoutMs(0)
+  // （防的是主机不在时主循环被 CDC 卡住），于是 HWCDC::write() 只把数据塞进
+  // **256 B** 的环形缓冲，塞不下的当次直接丢掉 —— 第一次实现正是踩了这个：
+  // 256 B 一块、每块 Serial.flush()，结果回读出来的日志一行行被截断、错行。
+  // 回读期间临时把超时放开，让 write() 自己等缓冲排空（USB 全速约 64 B/ms，
+  // 256 B 也就 4 ms），读完再恢复成 0。
+  Serial.setTxTimeoutMs(20);
+  char buf[257];
+  size_t sent = 0;
+  for (;;) {
+    const int n = f.read(reinterpret_cast<uint8_t *>(buf), 256);
+    if (n <= 0) {
+      break;
+    }
+    const size_t off = Serial.write(reinterpret_cast<const uint8_t *>(buf),
+                                    static_cast<size_t>(n));
+    sent += off;
+    if (off < static_cast<size_t>(n)) {
+      break;  // 主机在回读途中断开：别在主循环里空转
+    }
+  }
+  Serial.setTxTimeoutMs(0);
+  f.close();
+  Serial.printf("\r\n===== end %s (%u/%u B) =====\r\n", path, (unsigned)sent,
+                (unsigned)total);
+}
+
+// 认出来的命令返回 true（poll() 用它把「这次循环有动作」报告给主循环）。
+bool handleLine(const char *line) {
+  const char *p = line;
+  while (*p == ' ' || *p == '\t') {
+    ++p;
+  }
+  if (strcasecmp(p, "ls") == 0) {
+    listLogs();
+    return true;
+  }
+  if (strncasecmp(p, "dump", 4) == 0 && (p[4] == '\0' || p[4] == ' ')) {
+    const char *arg = p + 4;
+    while (*arg == ' ' || *arg == '\t') {
+      ++arg;
+    }
+    char path[40];
+    if (*arg == '\0') {
+      if (!openToday()) {
+        Serial.println("[sd] dump: 今天的文件打不开");
+        return true;
+      }
+      snprintf(path, sizeof(path), "%s", g_path);
+    } else if (*arg == '/') {
+      snprintf(path, sizeof(path), "%s", arg);
+    } else if (strstr(arg, ".log") != nullptr) {
+      snprintf(path, sizeof(path), "/log/%s", arg);
+    } else {
+      snprintf(path, sizeof(path), "/log/%s.log", arg);
+    }
+    dumpPath(path);
+    return true;
+  }
+  // 不认识的输入静默忽略：一次误触键盘不该在日志里留下一行噪音。
+  return false;
 }
 
 }  // namespace
@@ -148,6 +253,36 @@ void report() {
   const size_t sz = (g_mounted && g_file) ? g_file.size() : 0;
   say("[sd] state=%s path=%s size=%u B", g_err, g_path[0] ? g_path : "-",
       (unsigned)sz);
+}
+
+bool poll() {
+  if (!g_mounted) {
+    g_cmdLen = 0;  // 卡不在就别攒半行命令，插回来时不该突然执行旧输入
+    return false;
+  }
+  bool acted = false;
+  while (Serial.available() > 0) {
+    const int c = Serial.read();
+    if (c < 0) {
+      break;
+    }
+    if (c == '\r' || c == '\n') {
+      if (g_cmdLen > 0) {
+        g_cmd[g_cmdLen] = '\0';
+        if (handleLine(g_cmd)) {
+          acted = true;
+        }
+        g_cmdLen = 0;
+      }
+      continue;
+    }
+    if (g_cmdLen < sizeof(g_cmd) - 1) {
+      g_cmd[g_cmdLen++] = static_cast<char>(c);
+    } else {
+      g_cmdLen = 0;  // 超长行整行丢弃，免得半行命令被当成完整命令执行
+    }
+  }
+  return acted;
 }
 
 }  // namespace sdcard
