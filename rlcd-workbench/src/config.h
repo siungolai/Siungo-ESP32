@@ -258,22 +258,40 @@ constexpr uint32_t kChimeFlushMs = 60;    // 关流前等数据放完，见 clos
 constexpr uint16_t kChimeHz = 2700;      // 8 Ω 2 W 喇叭上足够响，且不与语音重叠
 constexpr uint8_t kChimeAmplitude = 60;   // 占满量程的百分比，留余量防削顶
 
-// 输出音量五档（v0.1.5 后续，docs/adr/0023）。
+// 输出音量五档（v0.1.6，docs/adr/0024；取代 ADR-0023 的 DAC 档位表）。
 //
-// 量纲是 esp_codec_dev 的 0..100，内部换算成 ES8311 的 DAC_REG32 档位。
+// 为什么换机制：ADR-0023 的五档是喂给 esp_codec_dev 的 0..100，按库里那张表
+// 换算，40→95 应当跨 27.5 dB（reg = V + 86.2，每个 reg 0.5 dB）。可实测五档
+// 听感一样。27.5 dB 是「差 5 倍以上」的量级，听不出来说明这条路上有个环节
+// 我们无法用代码证明它到底生效了 —— 而听不出来的指标没法验收。
 //
-// **默认档 85 不是随便挑的**：v0.1.5 上板时 85 是唯一被实测证明「听得见」的
-// 值（自检长鸣与整点报时探针都响在它上面）。默认落在这一档，意味着老设备
-// 升级后音量不会莫名变响或变哑；其余四档从它往下排，最上面留 95 让用户能往上试。
-// 小声端只到 40 —— 宁可最小声不够小，也不要「调到最大还是听不清」。
+// 所以改到数字域：DAC 固定停在 85（v0.1.5 唯一被实测证明听得见的那个值），
+// 档位只改 PCM 的幅度。增益写在源码里就是真的，可以拿采样值逐点核对。
+// 代价记在这里：这是**降低**上限的做法，最大档不会比 v0.1.5 更响。
 //
-// 写值时机：**每次 esp_codec_dev_open() 之后都必须写一遍**，这不是可选的。
+// 档间距 4 dB：3 dB 是「刚能听出」的门槛，4 dB 稳定可辨；再大塞不进余量（见下）。
+// 五档跨 16 dB，两端幅度相差约 6.3 倍。
+//
+// 余量：kChimeAmplitude 是 60%，+4 dB 后是 95%（60 × 1.585），不削顶。
+// 最大档没做成 +6 dB 就是为了这个 —— 那会是 120%，削顶的爆音比小声更糟。
+//
+// 顺序是「从小声到大声」，索引 3 = 0 dB 恰好等于 v0.1.5 的听感：
+// 老设备升级后默认音量不变。
+constexpr int kVolumeDb[] = {-12, -8, -4, 0, 4};
+constexpr uint8_t kVolumeCount = sizeof(kVolumeDb) / sizeof(kVolumeDb[0]);
+constexpr uint8_t kVolumeDefaultIdx = 3;  // = 0 dB，见上
+
+// 每档的线性增益，单位千分比，由 10^(dB/20) 预先算好写死。
+// 不把浮点运算放进音频路径：pushSquare 每 8 ms 生成一块 PCM，
+// 而这五个值永远不变，运行时再算一遍既慢又不便于核对。
+constexpr int kVolumeGainPermille[] = {251, 398, 631, 1000, 1585};
+
+// 写进 DAC 的固定档位（esp_codec_dev 的 0..100 量纲）。
+// 写值时机仍然是**每次 esp_codec_dev_open() 之后都必须写一遍**，这不是可选的：
 // es8311.c:243 的 suspend() 会把 DAC_REG32 清成 0x00（约 -95.5 dB），而
 // esp_codec_dev_open() 每次都先 suspend 再 start、start 不恢复它。
-// 不显式设音量 = 每次开流都是静音，且 write() 依然返回成功。
-constexpr int kVolumeLevels[] = {40, 60, 75, 85, 95};
-constexpr uint8_t kVolumeCount = sizeof(kVolumeLevels) / sizeof(kVolumeLevels[0]);
-constexpr uint8_t kVolumeDefaultIdx = 3;  // = 85，见上
+// 不显式设 = 每次开流都是静音，且 write() 依然返回成功。
+constexpr int kVolumeCodecLevel = 85;
 
 // bringup 自检：非 false 时开机先长鸣 1 秒。
 // 存在理由与 kThermalProbe 相同 —— 声音链路不走官方 codec_board，
@@ -325,8 +343,8 @@ bool cfg_g_sound_chime();
 bool cfg_g_sound_quiet();
 
 // 当前音量档位索引（0..kVolumeCount-1）。sound.cpp 每次 open 之后按它取
-// kVolumeLevels[idx] 写进 DAC。越界时 settings 层已回落到默认档，
-// 这里再兜一层，宁可响错响度也不能开流时写一个野值。
+// kVolumeGainPermille[idx] 定 PCM 幅度，DAC 则固定写 kVolumeCodecLevel。
+// 越界时 settings 层已回落到默认档，这里再兜一层，宁可响错响度也不能乘野值。
 uint8_t cfg_g_sound_volume();
 
 namespace cfg {

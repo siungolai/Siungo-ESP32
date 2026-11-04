@@ -15,6 +15,8 @@
 
 #include <Arduino.h>
 
+#include <cstdarg>
+#include <cstdio>
 #include <cstring>
 
 #include "driver/i2s_std.h"
@@ -67,6 +69,28 @@ constexpr size_t kChunkBytes = 512;
 
 void setReason(const char *why) { g_reason = why; }
 
+// 串口台账。**不要用 ESP_LOGI / ESP_LOGW 打这里要看的东西**。
+//
+// v0.1.6 第一次上板就栽在这上面：openStream() 里加的音量台账用的是 ESP_LOGI，
+// 烧完切了八次档，串口只有 `[snd] preview volume say=1`（main.cpp 的 logLine），
+// 台账一行都没有 —— A11③「串口能读出这一声是几档、多少 dB」直接无从核对。
+//
+// 原因是 Arduino-ESP32 的 esp32-hal-log.h 按编译期 CORE_DEBUG_LEVEL 展开：
+// 本项目没有在 platformio.ini 里定义它（默认 0），于是 log_i / log_w 整个被编成空，
+// log_e 仍然有效。所以串口上能看见的 `E (...) i2s_common:` 全是 IDF 自己的
+// ESP_LOGE，不是我们的 INFO。
+//
+// 本仓库其余模块（main / snapshot / timesync / todo）都各自实现一份 logLine 直写
+// Serial，绕开这个开关 —— 这里跟它们保持一致。错误路径继续用 ESP_LOGE（它真的会出来）。
+void logLine(const char *fmt, ...) {
+  char buf[128];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(buf, sizeof(buf), fmt, ap);
+  va_end(ap);
+  Serial.println(buf);
+}
+
 // 打开输出流并等功放稳定。成功后 g_opened = true。
 bool openStream() {
   if (g_opened) {
@@ -96,9 +120,28 @@ bool openStream() {
   // es8311_set_vol() 还要求 codec->is_open == true（es8311.c:353），
   // 放在 open 之前会直接返回 WRONG_STATE。
   //
-  // 取档位而不是常量（docs/adr/0023）：每档的 DAC 值由 kVolumeLevels 决定，
-  // 用户改了档位下次出声就生效 —— 因为这里每次都重新读一遍。
-  esp_codec_dev_set_out_vol(g_out, cfg::kVolumeLevels[cfg_g_sound_volume()]);
+  // v0.1.6（docs/adr/0024）：这里写**固定档**，音量档位改由 pushSquare 的
+  // PCM 增益承担。DAC 停在 v0.1.5 唯一实测证明听得见的值上，不再参与调音量。
+  //
+  // 返回值必须打出来：v0.1.5 这里是「调了就信」。它会返回 WRONG_STATE 或
+  // NOT_SUPPORT 后什么都不做，而调用方看不见 —— 静默失败正是「五档听不出」
+  // 最难排除的一种可能，不能再来一次。
+  const int volRet = esp_codec_dev_set_out_vol(g_out, cfg::kVolumeCodecLevel);
+  if (volRet != ESP_CODEC_DEV_OK) {
+    logLine("[SND] set_out_vol(%d) failed: %d", cfg::kVolumeCodecLevel, volRet);
+  }
+
+  // 每次开流打一行音量台账：串口上要能读到「这一声是第几档、多少 dB、
+  // PCM 峰值多少」，否则用户报「听不出区别」时又只能靠猜。
+  {
+    uint8_t lv = cfg_g_sound_volume();
+    if (lv >= cfg::kVolumeCount) {
+      lv = cfg::kVolumeDefaultIdx;
+    }
+    logLine("[SND] vol %u/%u = %d dB (gain %d/1000), dac %d (ret %d)", (unsigned)(lv + 1),
+            (unsigned)cfg::kVolumeCount, cfg::kVolumeDb[lv], cfg::kVolumeGainPermille[lv],
+            cfg::kVolumeCodecLevel, volRet);
+  }
 
   // 重新使能 I2S 通道 —— **这不是多余的一步，是 v0.1.5 最隐蔽的一个坑**。
   //
@@ -150,7 +193,20 @@ void closeStream() {
 void pushSquare(uint16_t hz, uint32_t ms) {
   const uint32_t totalFrames = (kSampleRate * ms) / 1000;
   const uint32_t halfPeriod = kSampleRate / (hz * 2);
-  const int16_t high = (int16_t)((32767L * cfg::kChimeAmplitude) / 100);
+  // 幅度 = 满量程 × 幅度常量 × 档位增益（v0.1.6，docs/adr/0024）。
+  //
+  // 这里就是「音量」真正发生的地方。DAC 是固定的，五档的差别全在这一个乘数上，
+  // 所以它可核对：base 19660（32767 × 60%），档位 5（+4 dB）峰值
+  // = 19660 × 1585 / 1000 = **31161**，档位 1（-12 dB）= 19660 × 251 / 1000
+  // = **4934**，比值 6.3 倍，与 dB 表对得上。
+  //
+  // 中间量必须用 int32：peak(19660) × gain(1585) 约 3.1e7，int16 早就溢出了。
+  const int32_t peak = (int32_t)((32767L * cfg::kChimeAmplitude) / 100);
+  uint8_t lv = cfg_g_sound_volume();
+  if (lv >= cfg::kVolumeCount) {
+    lv = cfg::kVolumeDefaultIdx;  // 兜底：宁可响错响度，也不要乘一个野值
+  }
+  const int16_t high = (int16_t)((peak * cfg::kVolumeGainPermille[lv]) / 1000);
   const int16_t low = (int16_t)-high;
 
   uint8_t buf[kChunkBytes];
@@ -325,8 +381,8 @@ bool begin() {
 
   g_ready = true;
   g_reason = "ok";
-  ESP_LOGI(kTag, "ES8311 ready (%u Hz, %u ch, %u bit)", (unsigned)kSampleRate,
-           (unsigned)kChannel, (unsigned)kBits);
+  logLine("[SND] ES8311 ready (%u Hz, %u ch, %u bit)", (unsigned)kSampleRate,
+          (unsigned)kChannel, (unsigned)kBits);
 
   // ---- 4. 可选自检 ----
   // 修 bug 用的一次性开关，正常版本为 false（config.h）。

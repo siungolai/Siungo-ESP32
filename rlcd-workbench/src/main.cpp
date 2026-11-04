@@ -1025,22 +1025,21 @@ void loadSettingsFromNvs() {
             (unsigned)cfg::kQuietEndHour);
   }
 
-  // 音量档位（v0.1.5 后续，docs/adr/0023）。
+  // 音量档位（v0.1.5 后续，docs/adr/0023；v0.1.6 起按 dB 报，docs/adr/0024）。
   //
   // 「volume」是全新的 NVS key，老固件从没写过，所以升级后第一次开机必然
-  // src=Default。默认档 85 恰好等于 v0.1.5 一直在用的那个值 —— 升级不会让
-  // 声音突变。但这件事只写在代码注释里没人看得见，所以在串口打一行：
+  // src=Default。默认档（索引 3 = 0 dB）恰好等于 v0.1.5 一直在用的听感 ——
+  // 升级不会让声音突变。但这件事只写在代码注释里没人看得见，所以在串口打一行：
   // 用户听到的音量和以为的不一样时，第一反应是「固件把我的设置吃了」，
   // 这一行就是答案。
   const size_t vi = settings::indexOfNvsKey("volume");
   if (vi < settings::count()) {
     const uint8_t vidx = settings::indexOf(vi);
-    logLine("[settings] volume %u/%u (%u) src=%s", (unsigned)(vidx + 1),
-            (unsigned)cfg::kVolumeCount, (unsigned)cfg::kVolumeLevels[vidx],
-            settings::srcNameOf(vi));
+    logLine("[settings] volume %u/%u (%d dB) src=%s", (unsigned)(vidx + 1),
+            (unsigned)cfg::kVolumeCount, cfg::kVolumeDb[vidx], settings::srcNameOf(vi));
     if (settings::srcOf(vi) == settings::Src::Default) {
-      logLine("[settings] volume new key, default %u/%u (%u)", (unsigned)(vidx + 1),
-              (unsigned)cfg::kVolumeCount, (unsigned)cfg::kVolumeLevels[vidx]);
+      logLine("[settings] volume new key, default %u/%u (%d dB)", (unsigned)(vidx + 1),
+              (unsigned)cfg::kVolumeCount, cfg::kVolumeDb[vidx]);
     }
   }
 }

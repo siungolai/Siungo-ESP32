@@ -91,14 +91,23 @@ void applyQuiet(uint8_t idx) { cfg_g_sound_setQuiet(idx == cfg::kSwitchOn); }
 // 所以这里改档位不需要「立即推给 codec」，下一次出声自然带上新档位。
 void applyVolume(uint8_t idx) { cfg_g_sound_setVolume(idx); }
 
-// 与 formatContrast 同构：档位/总档 + 档位表里的实际值。
+// 与 formatContrast 同构：档位/总档 + 档位的实际音量。
 // 两行数字落在同一个 x 位置，一眼能对比（ui.cpp 右对齐的用意）。
+//
+// v0.1.6（docs/adr/0024）：显示 **dB** 而不是库内部档位号。DAC 现在固定在
+// kVolumeCodecLevel，继续把 85 画在屏上就是在报一个已经不代表音量的数字；
+// 而 dB 是这一档真正的作用量，用户也能看出「档与档之间隔多少」。
 void formatVolume(uint8_t idx, char *buf, size_t cap) {
   if (idx >= cfg::kVolumeCount) {
     idx = cfg::kVolumeDefaultIdx;
   }
-  snprintf(buf, cap, "%u/%u (%u)", (unsigned)(idx + 1), (unsigned)cfg::kVolumeCount,
-           (unsigned)cfg::kVolumeLevels[idx]);
+  const int db = cfg::kVolumeDb[idx];
+  // 正数带 +，负数自带 -，0 不带符号：三种都读得通，且不会出现 "+0"。
+  if (db > 0) {
+    snprintf(buf, cap, "%u/%u (+%d dB)", (unsigned)(idx + 1), (unsigned)cfg::kVolumeCount, db);
+  } else {
+    snprintf(buf, cap, "%u/%u (%d dB)", (unsigned)(idx + 1), (unsigned)cfg::kVolumeCount, db);
+  }
 }
 
 // 三行共用一套「开/关」文案。夜间静音的「开」指「开启夜间静音」，

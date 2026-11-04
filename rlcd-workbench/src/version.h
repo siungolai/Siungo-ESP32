@@ -27,9 +27,21 @@
 // 反显）与 ⑨⑩（跨两个整点、重启后档位保留）未逐条确认。已过的是
 // ①③④⑥⑦⑧ 六条，其中含 20:00 实报与 21:05 的 skipped, quiet hours。
 // 前几版在这条线上都是"验收过了才填"，本版是"用户要求填"，差别记在这里。
+//
+// v0.1.6（音量改到数字域，docs/adr/0024）2026-11-04 实现并**当日上板**：
+// 把 ADR-0023 那条「27.5 dB 应当听得出来、实测却听不出」的 DAC 档位表换成
+// PCM 增益表（-12/-8/-4/0/+4 dB），DAC 固定在 85。
+//
+// A11 五条里 ①②③ 已过（② 用户实测「有明显的台阶」，A10② 的缺陷到此结案；
+// ③ 五次切档台账 ret 全 0、dac 恒 85），④⑤（重启保留、总闸关时仍响）未单独跑。
+// 这一天同样**不是 A11 全过日** —— 与 v0.1.5 的填法一致：kDate 记上板日。
+//
+// 上板当天还修掉一个仪表化缺陷：台账原本写 `ESP_LOGI`，而本项目没定义
+// `CORE_DEBUG_LEVEL`（默认 0），它被整条编成空，串口一个字都没有。凡是要给人
+// 看的日志一律走各模块自己的 `logLine()`；`ESP_LOGx` 只留给错误路径。
 #pragma once
 
 namespace ver {
-constexpr const char *kVersion = "v0.1.5";
-constexpr const char *kDate = "2026-10-27";
+constexpr const char *kVersion = "v0.1.6";
+constexpr const char *kDate = "2026-11-04";
 }  // namespace ver
