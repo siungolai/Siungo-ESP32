@@ -39,9 +39,14 @@
 // 上板当天还修掉一个仪表化缺陷：台账原本写 `ESP_LOGI`，而本项目没定义
 // `CORE_DEBUG_LEVEL`（默认 0），它被整条编成空，串口一个字都没有。凡是要给人
 // 看的日志一律走各模块自己的 `logLine()`；`ESP_LOGx` 只留给错误路径。
+//
+// v0.2.0（M11 省电，docs/adr/0025 / 0026）分三个提交落地，本文件在**第一个**
+// 提交就改成 v0.2.0 —— 与 v0.1.4 同一条规矩：「kVersion 先改，kDate 不动」。
+// kDate 仍写 2026-11-04（v0.1.6 的上板日），因为 v0.2.0 还没上板；三个提交
+// 全部上板验收过 A12 之后再动它。
 #pragma once
 
 namespace ver {
-constexpr const char *kVersion = "v0.1.6";
+constexpr const char *kVersion = "v0.2.0";
 constexpr const char *kDate = "2026-11-04";
 }  // namespace ver

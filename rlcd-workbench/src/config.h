@@ -39,6 +39,14 @@ constexpr uint32_t kSpiClockHz = 24000000;
 constexpr int kKeyBoot = 0;   // 低有效，上电 1 秒内的事件要丢弃（进下载模式）
 constexpr int kKeyUser = 18;  // 低有效，内部上拉
 
+// ---- SD 卡（TF 卡槽，v0.2.0 起用来抄一份日志）----
+// 1-bit SDMMC：板子只把 CLK/CMD/D0 三根引到卡槽，D1/D2/D3 没接（策划案 §3）。
+// 这三根脚都不在 2×8 排母上，也不与屏（11/12/5/40/41/6）、I2C（13/14）、
+// 按键（0/18）冲突；GPIO 33-37 是 N16R8 的 OPI PSRAM，同样不相干。
+constexpr int kSdClk = 38;
+constexpr int kSdCmd = 21;
+constexpr int kSdD0 = 39;
+
 // ---- I2C 总线（一条总线挂四颗从设备，地址互不冲突）----
 // 注意：与仓库里旧 OLED 工程的 SDA=5 / SCL=4 完全不同 —— 那两颗脚在这块板上
 // 是屏幕的 DC 与 TE。详见 HARDWARE.md §11.6。
@@ -210,6 +218,16 @@ constexpr uint32_t kHpmSettleMs = 100;       // 切 HPM 后等画面稳定再写
 // ---- 空闲省电 ----
 // 无按键、无数据变化超过这个时长就切 LPM（0x39），有交互立刻切回 HPM（0x38）。
 constexpr uint32_t kIdleToLpmMs = 30000;  // docs/adr/0005
+
+// ---- 主循环让出（v0.2.0 第①步，docs/adr/0025）----
+// 按键扫描周期。multi_button 的 tick 周期，也是主循环里**最短**的节拍：
+// 次短的是 WiFi 状态机 100 ms、宠物动画窗口 125 ms，所以 5 ms 一旦成立，
+// 其余节拍都不会被饿着。改它要连带复核多击/长按的时间常数。
+constexpr uint32_t kKeyScanMs = 5;
+// 单次让出的上限（ADR-0025 硬约束 2）。当前被 kKeyScanMs 压住其实用不到，
+// 留着是为了「按键改 GPIO 中断」之后这一行不必再动 —— 那次改动之后 5 ms 不再是
+// 最短节拍，上限会立刻变成真正起作用的那一条。
+constexpr uint32_t kMaxYieldMs = 1000;
 // 对比度 5 档。两条路径改同一个值、写同一份 NVS：面板上 BOOT 长按的热键
 // 与关于页设置版面里的「BOOT 长按 = 切换选中行选项」（docs/adr/0017）。
 // 编码见 RlcdDisplay::setContrast。

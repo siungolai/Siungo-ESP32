@@ -28,6 +28,7 @@
 #include "ui.h"
 #include "net_wifi.h"
 #include "pet.h"
+#include "sdcard.h"
 #include "settings.h"
 #include "sound.h"
 
@@ -84,6 +85,9 @@ void logLine(const char *fmt, ...) {
   vsnprintf(buf, sizeof(buf), fmt, ap);
   va_end(ap);
   Serial.println(buf);
+  // 同一行再抄一份到 SD 卡（v0.2.0）。没插卡时 append() 是空操作，
+  // 所以这里不必判断 —— 也不该判断：判断了就得多维护一条分支。
+  sdcard::append(buf);
 }
 
 // 把工作时钟的时间抄进 UI 状态。
@@ -1254,6 +1258,12 @@ void setup() {
   g_lastTimeSource = timesync::source();
   syncClockToState();
 
+  // ---- SD 卡（TF）：把日志抄一份到卡上 ----
+  // 放在时钟链路之后：文件名按 RTC 的真实日期取，否则会拿 fillFakeData 的
+  // 占位日期建文件，跨零点时对不上。挂载失败不影响任何其他功能，
+  // 只是 logLine 的 append() 变成空操作。
+  sdcard::begin();
+
   // ---- M2 第 6 步：服务器快照 ----
   // 只挂上，不在 setup 里阻塞等 —— 第一份数据在 loop 里由 tick() 拉，
   // 拉回来之前面板二显示的是「还不知道」（空心问号），不是「全挂了」。
@@ -1280,6 +1290,9 @@ void setup() {
   g_heartbeatMs = millis();
   g_heapMin = ESP.getFreeHeap();
   printBootReport();
+  // A12① 的证据一半在这一行：改前基线（v0.1.6）的日志里没有它，改后的有。
+  logLine("[pwr] loop yield: key %u ms, cap %u ms (ADR-0025)", (unsigned)cfg::kKeyScanMs,
+          (unsigned)cfg::kMaxYieldMs);
 
   const uint32_t t0 = millis();
   paint();
@@ -1295,9 +1308,9 @@ void setup() {
 }
 
 void loop() {
-  // 按键扫描必须 5 ms 一次，所以主循环不阻塞
+  // 按键扫描必须 5 ms 一次（multi_button 的 tick 周期），所以主循环不阻塞。
   static uint32_t lastTick = 0;
-  if (millis() - lastTick >= 5) {
+  if (millis() - lastTick >= cfg::kKeyScanMs) {
     lastTick = millis();
     input::tick();
   }
@@ -1451,7 +1464,22 @@ void loop() {
             (unsigned long)(millis() / 1000), (unsigned long)heap,
             (unsigned long)g_heapMin, netwifi::rssi(), (unsigned long)sd.pollCount,
             (unsigned long)td.pollCount, (int)g_lpm);
+
+    // v0.2.0：让出参数在 setup() 已打过一行，但开机横幅在 USB CDC 上抓不到
+    // —— ESP32-S3 的 USJ 口在复位时会重新枚举，主机来不及打开端口，复位后
+    // 头一两秒的输出直接丢进虚空。所以首次心跳（60 s，此时主机一定已经连着）
+    // 再打一遍，让"这版固件的让出节拍是多少"在台账里始终可见。
+    if (millis() < 120000) {
+      logLine("[pwr] loop yield: key %u ms, cap %u ms",
+              (unsigned)cfg::kKeyScanMs, (unsigned)cfg::kMaxYieldMs);
+      // 挂载结果同样要说一遍：setup() 里那行 `[sd] mounted ...` 在 USJ 上抓不到。
+      sdcard::report();
+    }
   }
+
+  // SD 卡台账：每 5 分钟打一行文件大小（tick 内部自己节流）。
+  // 放在心跳之后，不额外占用一个 millis() 分频。
+  sdcard::tick();
 
   // 服务器快照：非阻塞，联网后每 15 秒拉一次。失败不清旧数据 ——
   // 屏上宁可显示「42 秒前的读数 + 停更标记」，也不要一片空白。
@@ -1517,5 +1545,33 @@ void loop() {
     g_lcd.setLpm();
     g_lpm = true;
     logLine("[pwr] idle %u s -> LPM (0x39)", (unsigned)(cfg::kIdleToLpmMs / 1000));
+  }
+
+  // ---- 让出 CPU 到下一个到期节拍（v0.2.0 第①步，docs/adr/0025）----
+  //
+  // M0–M10 的 loop() 是忙等：一轮把十余处 millis() 判完就立刻进入下一轮，
+  // 没有任何一处主动让出，于是「空闲」在固件里根本不存在 —— 屏幕每秒只用掉
+  // 13 ms（draw 3.4 + flush 9.6），剩下 98.7% 的墙钟全部烧在空转上。
+  //
+  // 这里只算「按键扫描」一个节拍，因为它是全表最短的 5 ms：WiFi 状态机 100 ms、
+  // 宠物动画 125 ms、秒边界 1 s、快照 15 s、温湿度/电量/心跳 60 s、待办 5 min、
+  // SNTP 重校 24 h 都比它长，所以按 5 ms 让出**不会有任何节拍被饿着**。这同时
+  // 关掉了 ADR-0025 列为最大风险的那条路：不存在「新增一个分频器、忘了登记进
+  // 节拍表、于是某个功能静默停更」—— 因为没有表可以忘。
+  // timesync::tick() / snapshot::tick() / todo::tick() 三支仍每轮无条件调用：
+  // 它们内部自己按 millis() 分频，最细的内部粒度（20 s 的 NTP 等待、100 ms 的
+  // WiFi 之外）远粗于 5 ms，200 Hz 的调用频率对它们等于没有变化。
+  //
+  // 时长由 lastTick + kKeyScanMs 算，不写死：一轮里干了多少活（整帧 9.5 ms、
+  // I2C 单次 70 ms、HTTP 握手）会被自动扣掉，节拍不会因为「活变多」而整体变慢。
+  // 忙等时代这一点靠 `lastTick = millis()` 隐含做到，改完必须显式保住。
+  //
+  // 不用 light sleep：四条理由见 ADR-0025「被否决的选项」。delay() 走 vTaskDelay，
+  // 让出期间 WiFi/lwIP 的正常调度不受影响，millis() 也不会有 tickless 补偿那类漂移。
+  const uint32_t due = lastTick + cfg::kKeyScanMs;
+  const int32_t waitMs = (int32_t)(due - millis());
+  if (waitMs > 0) {
+    const uint32_t nap = (uint32_t)waitMs;
+    delay(nap > cfg::kMaxYieldMs ? cfg::kMaxYieldMs : nap);
   }
 }
