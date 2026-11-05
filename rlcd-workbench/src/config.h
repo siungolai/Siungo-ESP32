@@ -96,6 +96,34 @@ constexpr int kBatAdc = 4;
 constexpr float kBatteryDivider = 3.0f;
 constexpr uint32_t kBatteryPollMs = 60000;
 
+// ---- 电压分档（v0.2.3，ADR-0007 阈值 + ADR-0026 第 11 条行为）----
+//
+// ADR-0007 定的两档：> 4.05 V 视为 USB 全速，< 3.9 V 视为电池省电，
+// **中间 3.9–4.05 V 那条过渡带按省电档走**（错判成省电只是刷新慢一点，
+// 错判成全速会让电池在用户以为插着电的时候被抽干，两个错误代价不对称）。
+// 到 v0.2.2 为止代码只有「< 3.9 V」这半个条件，而且它只缩短宠物动画窗口。
+//
+// 这里补两件事：
+//   1. 迟滞 —— 状态只能在上、下两个不同阈值处翻转，避免卡在 4.05 V 附近来回跳。
+//      进省电看 kEcoEnterV，退全速要等电压高过 kEcoExitV。
+//   2. 省电档真的放宽轮询（ADR-0007 承诺过、一直没实现的那一半）。
+//
+// 注意 ADR-0007 的负面项：USB 5 V 经 buck 降到 3.3 V，电池侧采样点在 USB
+// 供电时并不反映 5 V，所以**「全速档长期不出现」是预期行为，不是 bug**。
+// 电池满电 4.12 V 以上、或正在充时才会短暂看到它。
+constexpr float kEcoEnterV = 4.05f;  // <= 此值进入省电档
+constexpr float kEcoExitV = 4.10f;   // >  此值退回全速档（迟滞带宽 50 mV）
+constexpr float kPackValidV = 0.5f;  // 低于此值视为没读到（沿用旧判定的下限）
+
+// 省电档的轮询周期：快照 15 s → 60 s，待办 5 min → 15 min（ADR-0026 第 11 条）。
+// 夜间档的周期更长，两者同时成立时取更长的那个（见 main.cpp setPollBase）。
+constexpr uint32_t kEcoSnapshotPollMs = 60000;
+constexpr uint32_t kEcoTodoPollMs = 900000;
+
+// bring-up 开关：板子插着 USB 时电压通常顶在 4.1 V 以上，省电档自然触发不了。
+// 打开它等于假装电压读数是 3.8 V，用来在没有放电条件时验行为。**提交前必须回到 false。**
+constexpr bool kEcoForceTest = false;
+
 // 电压 -> 电量百分比：四点三段折线（v0.1.2 起，见 ADR-0018）。
 //
 // 官方例程在 3.00–4.12 V 之间画一条直线。这条直线在屏幕上会把一次真实放电

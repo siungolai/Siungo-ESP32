@@ -76,10 +76,19 @@ bool g_night = false;
 uint32_t g_nightWakeUntil = 0;
 bool g_minuteTickNow = false;
 
+// g_eco：电压分档落在省电档（v0.2.3，ADR-0007 阈值 + ADR-0026 第 11 条）。
+// 与 g_night 是两个独立的省电维度：夜间档按钟点，省电档按电压。
+// 两者可以同时成立，此时轮询取更长的那个周期（setPollBase 里处理）。
+bool g_eco = false;
+// 当前实际生效的轮询周期（只由 setPollBase 写入，供日志与心跳读取）。
+uint32_t g_pollSnapMs = cfg::kSnapshotPollMs;
+uint32_t g_pollTodoMs = cfg::kTodoPollMs;
+
 // isQuietHour() 定义在文件后半（声音那一块），但夜间档判定在 noteActivity()
 // 就要用 —— 而夜间档与声音共用同一份时段常量，所以这里只借它一个函数名。
 bool isQuietHour(int hour);
-void setPollBase(bool night);
+void setPollBase(bool night, bool eco);
+void updatePowerTier(float packV);
 
 // ---- 宠物（v0.1.3，docs/adr/0019）----
 // g_packV：电池端电压（V），0 = 还没读到。动画档位用它（决定 9）。
@@ -359,6 +368,8 @@ bool readBattery(bool verbose) {
   // 原始电压也留一份：宠物的动画档位按它分（ADR-0019 决定 9），
   // 而百分比是过了死区的显示值，两者不是一回事。
   g_packV = s.packV;
+  // 电压分档（v0.2.3）：判定与轮询基线切换一起做，迟滞在函数内部。
+  updatePowerTier(g_packV);
   // 显示值走死区（v0.1.2）：|新读数 - 当前显示值| 达到阈值才更新。
   //
   // 比较的是「新读数 vs 当前显示值」，不是「新读数 vs 上一次读数」——
@@ -766,7 +777,7 @@ void noteActivity() {
     g_nightWakeUntil = millis() + cfg::kNightWakeHoldMs;
     g_night = false;
     g_state.nightMode = false;
-    setPollBase(false);  // 宽限期内按白天节奏轮询
+    setPollBase(false, g_eco);  // 宽限期内按白天节奏轮询（省电档仍生效）
     logLine("[night] key wake, normal %u s", (unsigned)(cfg::kNightWakeHoldMs / 1000));
   }
 }
@@ -1108,13 +1119,61 @@ bool isQuietHour(int hour) {
 
 // ---- 夜间档的三处接线（v0.2.0 第②步，docs/adr/0026）----
 //
-// 1) 轮询基线：白天/夜间两套值，只由这里切换 —— snapshot/todo 两个模块
-//    本身不认识时钟，这是「时段判断只在 main 一处」的具体做法。
-void setPollBase(bool night) {
-  snapshot::setBaseIntervalMs(night ? cfg::kNightSnapshotPollMs : cfg::kSnapshotPollMs);
-  todo::setBaseIntervalMs(night ? cfg::kNightTodoPollMs : cfg::kTodoPollMs);
+// 1) 轮询基线：白天/省电/夜间三套值，只由这里切换 —— snapshot/todo 两个模块
+//    本身不认识时钟，也不认识电压，这是「时段判断只在 main 一处」的具体做法。
+//
+// v0.2.3 起多一个维度：省电档（电压低）与夜间档（钟点晚）都能拉长轮询，两者
+// **同时成立时取更长的那个**，而不是相乘 —— 相乘会让夜里低电压变成 2 小时一次
+// 快照，屏幕上的数据陈旧到没有意义，而省电收益只是线性的。
+void setPollBase(bool night, bool eco) {
+  uint32_t snap = cfg::kSnapshotPollMs;
+  uint32_t todo = cfg::kTodoPollMs;
+  if (eco) {
+    snap = cfg::kEcoSnapshotPollMs;
+    todo = cfg::kEcoTodoPollMs;
+  }
+  if (night) {
+    // 夜间值本身就比省电值长（600 s > 60 s、1800 s > 900 s），直接覆盖。
+    snap = cfg::kNightSnapshotPollMs;
+    todo = cfg::kNightTodoPollMs;
+  }
+  snapshot::setBaseIntervalMs(snap);
+  todo::setBaseIntervalMs(todo);
+  // 缓一份给日志用：两个模块只有 setter、没有 getter，而 [pwr]/[night] 两条
+  // 日志都要报「当前实际生效的周期」，各自重算一遍必然与这里漂移。
+  g_pollSnapMs = snap;
+  g_pollTodoMs = todo;
 }
 
+// 1b) 电压分档判定（v0.2.3）：带迟滞，只在档位翻面时动作。
+//
+// 为什么必须写成一个函数、而不是在采样那一行直接赋 g_eco：档位会改轮询基线，
+// 而轮询基线的唯一入口是 setPollBase()。判定与动作放在一起，切换路径才只有一条。
+//
+// 迟滞的两个阈值不同（进 4.05 / 出 4.10）。只有一个阈值会在电平噪声上反复翻面，
+// 每翻一次都要重设两个模块的基线，代价是一整段轮询被重置。
+void updatePowerTier(float packV) {
+  if (cfg::kEcoForceTest) {
+    packV = 3.80f;  // bringup 专用：假装低电压，用来在没有放电条件时验行为
+  }
+  if (packV < cfg::kPackValidV) {
+    return;  // 还没读到有效电压：保持现状，别把 0 V 当成「充满」
+  }
+  bool eco = g_eco;
+  if (!eco && packV <= cfg::kEcoEnterV) {
+    eco = true;
+  } else if (eco && packV > cfg::kEcoExitV) {
+    eco = false;
+  }
+  if (eco == g_eco) {
+    return;
+  }
+  g_eco = eco;
+  setPollBase(g_night, g_eco);
+  logLine("[pwr] tier=%s (V=%.3f, enter %.2f/exit %.2f, snap %lu ms, todo %lu ms)",
+          eco ? "eco" : "full", (double)g_packV, (double)cfg::kEcoEnterV, (double)cfg::kEcoExitV,
+          (unsigned long)g_pollSnapMs, (unsigned long)g_pollTodoMs);
+}
 // 2) 「此刻该不该在夜间档」= 总闸开 ∧ 落在时段内 ∧ 不在按键宽限内。
 //    宽限期用**有符号**比较：millis() 约 49.7 天回绕，"截止时刻 - 现在"
 //    在回绕点附近用无符号减法依然正确，而直接比大小会翻车。
@@ -1142,12 +1201,11 @@ void applyNight(bool on) {
   }
   g_night = on;
   g_state.nightMode = on;
-  setPollBase(on);
+  setPollBase(on, g_eco);
   g_dirty = true;  // ADR-0026 §7：边界立刻整帧刷一次，不等下一个分钟节拍
-  logLine("[night] %s (quiet=%s hour=%02d, snap %lu ms, todo %lu ms)", on ? "enter" : "exit",
-          cfg_g_sound_quiet() ? "on" : "off", (unsigned)workclock::now().hour,
-          (unsigned long)(on ? cfg::kNightSnapshotPollMs : cfg::kSnapshotPollMs),
-          (unsigned long)(on ? cfg::kNightTodoPollMs : cfg::kTodoPollMs));
+  logLine("[night] %s (quiet=%s eco=%s hour=%02d, snap %lu ms, todo %lu ms)", on ? "enter" : "exit",
+          cfg_g_sound_quiet() ? "on" : "off", g_eco ? "on" : "off", (unsigned)workclock::now().hour,
+          (unsigned long)g_pollSnapMs, (unsigned long)g_pollTodoMs);
 }
 
 // ---- 设置版面的声音试听（v0.1.5，docs/adr/0022）----
@@ -1379,7 +1437,7 @@ void setup() {
   // 想说的事不一样（"开机时就已经在夜间档里"），日志分开写才不会混淆时序。
   g_night = wantNightNow();
   g_state.nightMode = g_night;
-  setPollBase(g_night);
+  setPollBase(g_night, g_eco);
   if (g_night) {
     logLine("[night] boot in night mode (quiet=%s hour=%02d)", cfg_g_sound_quiet() ? "on" : "off",
             (unsigned)workclock::now().hour);
@@ -1443,7 +1501,9 @@ void loop() {
     psig.todoTrouble = g_state.todoHasData && (g_state.todoStale || g_state.todoBad);
     psig.todoOverdue = g_state.todoHasData ? g_state.todoOverdue : 0;
     psig.serverDown = g_state.serverStale;
-    psig.lowPower = (g_packV > 0.5f && g_packV < 3.9f);
+    // v0.2.3：档位判定收进 updatePowerTier()（迟滞 + 4.05 V 上限），这里只读结果。
+    // 旧写法是 (g_packV > 0.5f && g_packV < 3.9f)，只有下限、没有上限，见 ADR-0007。
+    psig.lowPower = g_eco;
     psig.openTodos = g_state.todoHasData ? g_state.todoPending : -1;
     psig.hot = (g_state.tempC >= 30.0f);  // 温湿度只做细节：太热张嘴
     psig.idleMs = millis() - g_lastActivityMs;
@@ -1573,10 +1633,11 @@ void loop() {
     }
     const snapshot::Data &sd = snapshot::data();
     const todo::Data &td = todo::data();
-    logLine("[hb] up=%lus heap=%luB min=%luB rssi=%d srvPoll=%lu todoPoll=%lu lpm=%d",
+    logLine("[hb] up=%lus heap=%luB min=%luB rssi=%d srvPoll=%lu todoPoll=%lu lpm=%d eco=%d snap=%lu",
             (unsigned long)(millis() / 1000), (unsigned long)heap,
             (unsigned long)g_heapMin, netwifi::rssi(), (unsigned long)sd.pollCount,
-            (unsigned long)td.pollCount, (int)g_lpm);
+            (unsigned long)td.pollCount, (int)g_lpm, (int)g_eco,
+            (unsigned long)g_pollSnapMs);
 
     // v0.2.0：让出参数在 setup() 已打过一行，但开机横幅在 USB CDC 上抓不到
     // —— ESP32-S3 的 USJ 口在复位时会重新枚举，主机来不及打开端口，复位后
@@ -1588,13 +1649,19 @@ void loop() {
       // 夜间档状态同理（v0.2.2）：开机是不是已经落在夜间档里，只在 setup()
       // 那一行说过一次，而那行在 USJ 上抓不到。A15 的「秒针消失」若发生在
       // 开机第一秒，事后唯一能确认它的就是这一行。
-      logLine("[night] mode=%d quiet=%s hour=%02d window %02u:00-%02u:00 snap=%lu todo=%lu",
-              (int)g_night, cfg_g_sound_quiet() ? "on" : "off", (unsigned)workclock::now().hour,
-              (unsigned)cfg::kQuietStartHour, (unsigned)cfg::kQuietEndHour,
-              (unsigned long)(g_night ? cfg::kNightSnapshotPollMs : cfg::kSnapshotPollMs),
-              (unsigned long)(g_night ? cfg::kNightTodoPollMs : cfg::kTodoPollMs));
+      logLine("[night] mode=%d quiet=%s eco=%d hour=%02d window %02u:00-%02u:00 snap=%lu todo=%lu",
+              (int)g_night, cfg_g_sound_quiet() ? "on" : "off", (int)g_eco,
+              (unsigned)workclock::now().hour, (unsigned)cfg::kQuietStartHour,
+              (unsigned)cfg::kQuietEndHour, (unsigned long)g_pollSnapMs,
+              (unsigned long)g_pollTodoMs);
       // 挂载结果同样要说一遍：setup() 里那行 `[sd] mounted ...` 在 USJ 上抓不到。
       sdcard::report();
+      // v0.2.3：电压分档的判定结果同理。`[pwr] tier=` 只在**档位翻面**时打，
+      // 而开机那一次翻面（false -> eco）正好落在 USJ 抓不到的窗口里 —— 所以
+      // 这里补一条「当前是什么档、电压多少」，让 A16① 能事后从台账核对。
+      logLine("[pwr] tier=%s V=%.3f enter %.2f/exit %.2f (forced=%d)", g_eco ? "eco" : "full",
+              (double)g_packV, (double)cfg::kEcoEnterV, (double)cfg::kEcoExitV,
+              (int)cfg::kEcoForceTest);
       // v0.2.1：卡上的日志只能用串口回读（这个口被设备的 FATFS 独占，主机拿不到
       // 盘符），所以把命令本身也打出来 —— 不然没人知道有这个开关。
       logLine("[sd] serial cmd: dump [YYYYMMDD] | ls");
@@ -1629,8 +1696,13 @@ void loop() {
   // 面板高频自刷新，是全项目瞬态功耗最高的一段，而夜里没人看得见鹅的表情。
   // 注意这里挡的是「进窗口」，不是「缩短窗口」：pet::tick() 照常跑（表情与
   // 心情还在推进，只是不呈现），明早一恢复就是当前状态，不会补播一夜的动画。
+  //
+  // v0.2.3：省电档（电压低）同样整段不开（ADR-0026 第 11 条）。旧行为是缩短到
+  // 3 s（pet.cpp 的 kBurstLowBatMs），但省电档要省的是**瞬态峰值**，缩短只是少
+  // 抖几秒；而且低电压下大量写入更容易把电压再拉低一截。于是改成一律不开。
   const uint32_t nowMs = millis();
-  const bool wantBurst = pet::burstActive(nowMs) && !g_state.about && g_state.panel == 0 && !g_night;
+  const bool wantBurst =
+      pet::burstActive(nowMs) && !g_state.about && g_state.panel == 0 && !g_night && !g_eco;
   if (wantBurst && g_panelHz != 8) {
     g_lcd.setPanelHz(8);
     // 切档后立刻回 HPM：LPM 下写进显存要等约 1 s 才可见，动画会被吞掉。

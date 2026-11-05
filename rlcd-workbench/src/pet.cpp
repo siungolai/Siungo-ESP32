@@ -39,6 +39,10 @@ constexpr uint32_t kCheckDayMs = 60000;  // 跨天检测挂的节拍（ADR-0019 
 // 动画窗口长度。> 3.9 V 与 < 3.9 V 用两个值（ADR-0019 决定 6 / 决定 9）：
 // 低电时不是「不播」，是「播短一点」—— 用户仍然能看见「它注意到我了」，
 // 而整帧刷的次数被砍掉四成。
+//
+// v0.2.3 起 kBurstLowBatMs **在线上不可达**：省电档改成由 main.cpp 直接不开
+// 窗口（ADR-0026 第 11 条），轮不到这里取短值。常量保留是因为它记录的是
+// ADR-0019 的原始决策；burstLengthMs() 在正常档位下仍是唯一出口。
 constexpr uint32_t kBurstNormalMs = 5000;
 constexpr uint32_t kBurstLowBatMs = 3000;
 
