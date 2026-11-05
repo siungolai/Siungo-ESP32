@@ -186,18 +186,36 @@ void begin() {
 void requestRefresh() { g_force = true; }
 
 namespace {
-// 当前轮询间隔。成功时恒为 kSnapshotPollMs，失败后按 15/30/60/120 阶梯拉长。
+// 基础轮询间隔（v0.2.0，docs/adr/0026 §5）：白天 15 s，夜间档内 10 min。
+// g_pollIntervalMs 是「下一次实际等待多久」——成功时等于基线，失败时按退避上翻。
+uint32_t g_baseIntervalMs = cfg::kSnapshotPollMs;
 uint32_t g_pollIntervalMs = cfg::kSnapshotPollMs;
 uint32_t g_failStreak = 0;
 
 uint32_t nextPollInterval() {
-  uint32_t ms = cfg::kSnapshotPollMs;
-  for (uint32_t i = 0; i < g_failStreak && ms < cfg::kSnapshotBackoffMaxMs; ++i) {
+  // 退避上限与基线取**大者**：夜间基线 10 min 本身就高于上限 2 min，
+  // 若还按 2 min 封顶，失败重试会比成功轮询更密 —— 退避反而加速，
+  // 而那正是最想避免的一种「越坏越忙」。
+  const uint32_t cap = (cfg::kSnapshotBackoffMaxMs > g_baseIntervalMs) ? cfg::kSnapshotBackoffMaxMs
+                                                                     : g_baseIntervalMs;
+  uint32_t ms = g_baseIntervalMs;
+  for (uint32_t i = 0; i < g_failStreak && ms < cap; ++i) {
     ms *= 2;
   }
-  return ms > cfg::kSnapshotBackoffMaxMs ? cfg::kSnapshotBackoffMaxMs : ms;
+  return ms > cap ? cap : ms;
 }
 }  // namespace
+
+void setBaseIntervalMs(uint32_t ms) {
+  if (ms == 0 || ms == g_baseIntervalMs) {
+    return;
+  }
+  g_baseIntervalMs = ms;
+  // 这里**故意不重算 g_pollIntervalMs**：它此刻可能正卡在失败退避的某一档上，
+  // 直接覆盖会把「刚刚失败了三次」这段历史抹平，于是下一次请求突然变密。
+  // 下一次 tick 成功或失败时自然按新基线重算。
+  logLine("[snap] base interval -> %lu ms", (unsigned long)g_baseIntervalMs);
+}
 
 void tick() {
   if (netwifi::state() != netwifi::State::Connected) {
@@ -222,10 +240,10 @@ void tick() {
   }
   if (g_failStreak > 0) {
     logLine("[snap] recovered after %lu fail(s), back to %lu ms",
-            (unsigned long)g_failStreak, (unsigned long)cfg::kSnapshotPollMs);
+            (unsigned long)g_failStreak, (unsigned long)g_baseIntervalMs);
     g_failStreak = 0;
   }
-  g_pollIntervalMs = cfg::kSnapshotPollMs;
+  g_pollIntervalMs = g_baseIntervalMs;
 
   char ps[8];
   const Probe pp[6] = {g_data.svcWeb,  g_data.svcSelect, g_data.svcWb,

@@ -84,6 +84,11 @@ bool stale();   // 超过 kTodoStaleMs 没更新
 bool fresh();
 void requestRefresh();
 
+// 基础轮询间隔（v0.2.0，docs/adr/0026 §5）。白天是 kTodoPollMs（5 min），
+// 夜间档内由 main.cpp 换成 kNightTodoPollMs（30 min）。理由同 snapshot.h：
+// 时段判断只在 main.cpp 一处，模块本身不认识时钟。
+void setBaseIntervalMs(uint32_t ms);
+
 // 把纯日期到期串换算成右栏那个相对描述。
 //
 // today 是服务端给的业务日期（"YYYY-MM-DD"）；为空时退回 (year, month, day)。

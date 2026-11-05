@@ -40,7 +40,11 @@ char g_items[cfg::kTodoResponseMax];
 char g_tmp[512];
 
 uint32_t g_nextPollMs = 0;
+// 基础轮询间隔（v0.2.0，docs/adr/0026 §5）：白天 5 min，夜间档内 30 min。
+// g_intervalMs 是「下一次实际等待」：成功时等于基线，失败时走退避阶梯。
+uint32_t g_baseIntervalMs = cfg::kTodoPollMs;
 uint32_t g_intervalMs = cfg::kTodoPollMs;
+bool g_nightBase = false;  // 基线是否来自夜间档（决定失败时走不走退避阶梯）
 uint32_t g_failStreak = 0;
 bool g_force = false;
 bool g_loggedNoToday = false;
@@ -466,10 +470,23 @@ void begin() {
   // 不在 begin() 里立刻拉：那时候 WiFi 还没起来，一次连接要等满超时，
   // 白白把开机拖长几秒。给 5 秒 —— 这块板的 WiFi 实测 3.3 秒连上。
   g_nextPollMs = millis() + 5000;
-  g_intervalMs = cfg::kTodoPollMs;
+  g_intervalMs = g_baseIntervalMs;
 }
 
 void requestRefresh() { g_force = true; }
+
+void setBaseIntervalMs(uint32_t ms) {
+  if (ms == 0 || ms == g_baseIntervalMs) {
+    return;
+  }
+  g_baseIntervalMs = ms;
+  // 与 snapshot 同理：不立刻重算 g_intervalMs，避免把正在进行的退避历史抹平。
+  // 但夜间档是「按 30 min 慢跑」——它连失败重试都该是慢的，否则一次断网会让
+  // 设备在夜里每 30 秒重连一次，省下的电全赔进去。所以这里额外记一个标记，
+  // 供失败分支决定「要不要上退避阶梯」。
+  g_nightBase = (ms > cfg::kTodoPollMs);
+  logLine("[todo] base interval -> %u ms%s", (unsigned)ms, g_nightBase ? " (night)" : "");
+}
 
 void tick() {
   const uint32_t now = millis();
@@ -482,13 +499,15 @@ void tick() {
   if (ok) {
     if (g_failStreak > 0) {
       logLine("[todo] recovered after %u fail(s), back to %u ms", (unsigned)g_failStreak,
-              (unsigned)cfg::kTodoPollMs);
+              (unsigned)g_baseIntervalMs);
     }
     g_failStreak = 0;
-    g_intervalMs = cfg::kTodoPollMs;
+    g_intervalMs = g_baseIntervalMs;
   } else {
     ++g_failStreak;
-    g_intervalMs = nextPollInterval();
+    // 夜间档不走上退避阶梯：它的基线（30 min）本来就比退避上限（5 min）慢，
+    // 再"退避"等于把重试变密。失败时间隔就等于基线，日志仍记 fail 次数。
+    g_intervalMs = g_nightBase ? g_baseIntervalMs : nextPollInterval();
     logLine("[todo] fail #%u (http=%d), next try in %u ms", (unsigned)g_failStreak,
             g_data.lastHttpCode, (unsigned)g_intervalMs);
   }

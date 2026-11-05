@@ -77,4 +77,12 @@ bool fresh();   // 有数据且没过期
 // 强制下一次 tick 立刻拉（BOOT 短按会用到）
 void requestRefresh();
 
+// 基础轮询间隔（v0.2.0，docs/adr/0026 §5）。白天是 kSnapshotPollMs（15 s），
+// 夜间档内由 main.cpp 换成 kNightSnapshotPollMs（10 min）。
+//
+// 为什么由外部设、而不是模块自己看时钟：这个模块从 v0.1.0 起就不认识时钟
+// （连 workclock 都没 include），「现在几点」只该有一个判断点 —— main.cpp 的
+// 夜间档。在这里再加一份时钟依赖，等于给「时段判断点唯一」这条规矩开第二道口子。
+void setBaseIntervalMs(uint32_t ms);
+
 }  // namespace snapshot

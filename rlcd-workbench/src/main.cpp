@@ -62,6 +62,25 @@ bool g_dirty = true;
 // 只声明不定义在这里，定义在 maybeChime() 旁边 —— 那一块是声音相关的整体。
 void previewSoundSetting();
 
+// ---- 夜间档（v0.2.0 第②步，docs/adr/0026）----
+//
+// g_night：夜间档当前是否**生效**（= 总闸开 且 落在 21:00-08:00 且 不在按键唤醒的
+// 60 秒宽限内）。它是这三个条件的合取，不是「几点了」这一个事实 —— 所以每次
+// 变化都要走一次显式的 enter/exit，而不是随手读时钟自己算。
+//
+// g_nightWakeUntil：夜间档内按键后的宽限截止时刻（ADR-0026 §8）。
+// g_minuteTickNow：本轮秒节拍是否跨过了分钟。夜间档的呈现只认这一个节拍
+//   （ADR-0026 §5：轮询到新数据不得立刻触发重绘），所以它必须是「本轮」，不能
+//   是「这一秒」—— 否则一个 300 ms 内跑完的多轮循环会连着重画好几次。
+bool g_night = false;
+uint32_t g_nightWakeUntil = 0;
+bool g_minuteTickNow = false;
+
+// isQuietHour() 定义在文件后半（声音那一块），但夜间档判定在 noteActivity()
+// 就要用 —— 而夜间档与声音共用同一份时段常量，所以这里只借它一个函数名。
+bool isQuietHour(int hour);
+void setPollBase(bool night);
+
 // ---- 宠物（v0.1.3，docs/adr/0019）----
 // g_packV：电池端电压（V），0 = 还没读到。动画档位用它（决定 9）。
 // 不能拿 g_state.batteryPct 代替 —— 那是「过了显示死区之后的百分比」，
@@ -735,7 +754,22 @@ void paint() {
 
 // 「活动」只由按键产生。重绘本身不算活动，否则秒针每秒重绘一次，
 // 空闲计时永远回不到 0，就再也进不了 LPM 了。
-void noteActivity() { g_lastActivityMs = millis(); }
+//
+// v0.2.0：它同时是「夜间档内任意按键 = 临时解除降级 60 秒」的唯一入口
+// （ADR-0026 §8）。放这里而不是 handleKey/handleBoot 末尾，是因为两个入口的
+// 第一句都是 noteActivity()，而夜间档的呈现吸收规则（见 loop 里的
+// `if (g_night && !g_minuteTickNow) g_dirty = false;`）会吃掉「按了键但没到
+// 分钟跳」的那一帧 —— 只有在这里**先把 g_night 翻成 false**，那一帧才画得出来。
+void noteActivity() {
+  g_lastActivityMs = millis();
+  if (g_night) {
+    g_nightWakeUntil = millis() + cfg::kNightWakeHoldMs;
+    g_night = false;
+    g_state.nightMode = false;
+    setPollBase(false);  // 宽限期内按白天节奏轮询
+    logLine("[night] key wake, normal %u s", (unsigned)(cfg::kNightWakeHoldMs / 1000));
+  }
+}
 
 // 对比度改由 settings 注册表持有（v0.1.1，docs/adr/0017）：面板上的 BOOT
 // 长按热键与关于页设置版面里的「切换选中行选项」改的是同一个值、写同一份 NVS。
@@ -1072,6 +1106,50 @@ bool isQuietHour(int hour) {
   return hour >= start || hour < end;
 }
 
+// ---- 夜间档的三处接线（v0.2.0 第②步，docs/adr/0026）----
+//
+// 1) 轮询基线：白天/夜间两套值，只由这里切换 —— snapshot/todo 两个模块
+//    本身不认识时钟，这是「时段判断只在 main 一处」的具体做法。
+void setPollBase(bool night) {
+  snapshot::setBaseIntervalMs(night ? cfg::kNightSnapshotPollMs : cfg::kSnapshotPollMs);
+  todo::setBaseIntervalMs(night ? cfg::kNightTodoPollMs : cfg::kTodoPollMs);
+}
+
+// 2) 「此刻该不该在夜间档」= 总闸开 ∧ 落在时段内 ∧ 不在按键宽限内。
+//    宽限期用**有符号**比较：millis() 约 49.7 天回绕，"截止时刻 - 现在"
+//    在回绕点附近用无符号减法依然正确，而直接比大小会翻车。
+bool wantNightNow() {
+  if (cfg::kNightForceTest) {
+    // bringup 专用（config.h 里那个 false 不许进仓库）：忽略小时数，只保留
+    // 按键宽限期这一条，否则「唤醒 60 秒」这条断言白天根本验不出来。
+    return (int32_t)(g_nightWakeUntil - millis()) < 0;
+  }
+  if (!cfg_g_sound_quiet()) {
+    return false;  // 总闸关 = 整套夜间行为失效（ADR-0026 §9，语义反向）
+  }
+  if (!isQuietHour(workclock::now().hour)) {
+    return false;
+  }
+  return (int32_t)(g_nightWakeUntil - millis()) < 0;
+}
+
+// 3) 状态迁移：日志、轮询基线、脏标记一次做完。
+//    三个状态（g_night / g_state.nightMode / 两个模块的基线）分开赋值过一次
+//    就会漂移 —— 曾经在别处出现过「屏上已经是夜间档、轮询还是 15 秒」的中间态。
+void applyNight(bool on) {
+  if (on == g_night) {
+    return;
+  }
+  g_night = on;
+  g_state.nightMode = on;
+  setPollBase(on);
+  g_dirty = true;  // ADR-0026 §7：边界立刻整帧刷一次，不等下一个分钟节拍
+  logLine("[night] %s (quiet=%s hour=%02d, snap %lu ms, todo %lu ms)", on ? "enter" : "exit",
+          cfg_g_sound_quiet() ? "on" : "off", (unsigned)workclock::now().hour,
+          (unsigned long)(on ? cfg::kNightSnapshotPollMs : cfg::kSnapshotPollMs),
+          (unsigned long)(on ? cfg::kNightTodoPollMs : cfg::kTodoPollMs));
+}
+
 // ---- 设置版面的声音试听（v0.1.5，docs/adr/0022）----
 //
 // 按 nvsKey 判断「刚刚切的是不是声音三项」，不用硬编码下标：以后往注册表
@@ -1294,15 +1372,33 @@ void setup() {
   logLine("[pwr] loop yield: key %u ms, cap %u ms (ADR-0025)", (unsigned)cfg::kKeyScanMs,
           (unsigned)cfg::kMaxYieldMs);
 
+  // 开机首帧就要正确：夜间档判定必须在第一次 paint() 之前跑一遍，否则夜里
+  // 开机会先画一帧带秒针的（然后在第一个分钟节拍被撤掉）—— 用户看到的第一眼
+  // 就是错的，而这条错误在串口上完全看不出来。
+  // 这里不调 applyNight()：它在迁移时会打一行 [night] enter/exit，而开机这条
+  // 想说的事不一样（"开机时就已经在夜间档里"），日志分开写才不会混淆时序。
+  g_night = wantNightNow();
+  g_state.nightMode = g_night;
+  setPollBase(g_night);
+  if (g_night) {
+    logLine("[night] boot in night mode (quiet=%s hour=%02d)", cfg_g_sound_quiet() ? "on" : "off",
+            (unsigned)workclock::now().hour);
+  }
+
   const uint32_t t0 = millis();
   paint();
   Serial.printf("[m1] first full frame = %u ms\n", (unsigned)(millis() - t0));
-  noteActivity();
+  // v0.2.2：这里**不能**调 noteActivity()。它的第二件事是「夜间档内按键 =
+  // 临时解除降级 60 秒」，而开机这一下并不是按键 —— 用它会把自己刚刚在
+  // 上面判定的夜间档立刻推翻，结果就是夜里冷启动后的第一分钟全速跑。
+  // 实测抓到过：开机 61 s 的心跳打出 `[night] mode=0`，下一秒才 `[night] enter`。
+  // 只借用它的第一件事（把空闲计时归零），LPM 从开机起算。
+  g_lastActivityMs = millis();
   g_lastSecond = millis() / 1000;
 
   if (cfg::kThermalProbe) {
     runThermalProbe();  // 诊断完把 cfg::kThermalProbe 改回 false
-    noteActivity();
+    g_lastActivityMs = millis();
     g_lastSecond = millis() / 1000;
   }
 }
@@ -1374,12 +1470,29 @@ void loop() {
               t.minute, t.second);
     }
 
+    // ---- 夜间档：每秒重算一次「该不该生效」（v0.2.0，docs/adr/0026）----
+    // 1 秒的判定粒度正是 21:00:00 / 08:00:00 这两个边界的精度：跨过边界的那一秒
+    // 立刻就迁移，不需要额外定时器。applyNight() 内部只在状态真的翻转时才动。
+    g_minuteTickNow = minuteTicked;
+    applyNight(wantNightNow());
+
     // 面板一有独立的大时钟，秒针必须每秒跳；其余视图的页首只画到分钟，
     // 一分钟重画一次就够 —— 在 LPM 里每次重画都要先切 HPM 再等 100 ms，
     // 每秒重画等于让面板二的省电完全失效。
+    //
+    // 夜间档（v0.2.0，ADR-0026 §4）：秒针已经撤掉，所以面板一退化成
+    // 「分钟跳变时刷一次整帧」—— 一分钟一次 vs 白天一秒一次，少两个数量级。
+    // 明确不用 refreshArea()：§7 第 5 项把它定案为「不做」，失败模式是静默错位。
     if (!g_state.about) {
       if (g_state.panel == 0) {
-        if (!g_lpm) {
+        if (g_night) {
+          // 夜间档：分钟跳变才刷，且**允许从 LPM 里被叫醒**（paint() 内部
+          // 会先 setHpm 再写）。白天那条 `!g_lpm` 的判断在这里必须让位，
+          // 否则夜间档一进 LPM 就再也不刷新 —— 分钟跳永远不更新。
+          if (minuteTicked) {
+            g_dirty = true;
+          }
+        } else if (!g_lpm) {
           g_dirty = true;
         }
       } else if (minuteTicked) {
@@ -1472,6 +1585,14 @@ void loop() {
     if (millis() < 120000) {
       logLine("[pwr] loop yield: key %u ms, cap %u ms",
               (unsigned)cfg::kKeyScanMs, (unsigned)cfg::kMaxYieldMs);
+      // 夜间档状态同理（v0.2.2）：开机是不是已经落在夜间档里，只在 setup()
+      // 那一行说过一次，而那行在 USJ 上抓不到。A15 的「秒针消失」若发生在
+      // 开机第一秒，事后唯一能确认它的就是这一行。
+      logLine("[night] mode=%d quiet=%s hour=%02d window %02u:00-%02u:00 snap=%lu todo=%lu",
+              (int)g_night, cfg_g_sound_quiet() ? "on" : "off", (unsigned)workclock::now().hour,
+              (unsigned)cfg::kQuietStartHour, (unsigned)cfg::kQuietEndHour,
+              (unsigned long)(g_night ? cfg::kNightSnapshotPollMs : cfg::kSnapshotPollMs),
+              (unsigned long)(g_night ? cfg::kNightTodoPollMs : cfg::kTodoPollMs));
       // 挂载结果同样要说一遍：setup() 里那行 `[sd] mounted ...` 在 USJ 上抓不到。
       sdcard::report();
       // v0.2.1：卡上的日志只能用串口回读（这个口被设备的 FATFS 独占，主机拿不到
@@ -1503,8 +1624,13 @@ void loop() {
   // ---- 动画窗口（v0.1.3，docs/adr/0019 决定 6 / 决定 7）----
   // 8 Hz 只在这一小段里存在：切档只在跨过档位边界时发生，每帧都写 0xB2
   // 等于把「窗口」变回常驻写入。窗口外一直是 1 Hz。
+  //
+  // v0.2.0：夜间档内**不开启**这个窗口（ADR-0026 §6）—— 那几秒是全帧重画 +
+  // 面板高频自刷新，是全项目瞬态功耗最高的一段，而夜里没人看得见鹅的表情。
+  // 注意这里挡的是「进窗口」，不是「缩短窗口」：pet::tick() 照常跑（表情与
+  // 心情还在推进，只是不呈现），明早一恢复就是当前状态，不会补播一夜的动画。
   const uint32_t nowMs = millis();
-  const bool wantBurst = pet::burstActive(nowMs) && !g_state.about && g_state.panel == 0;
+  const bool wantBurst = pet::burstActive(nowMs) && !g_state.about && g_state.panel == 0 && !g_night;
   if (wantBurst && g_panelHz != 8) {
     g_lcd.setPanelHz(8);
     // 切档后立刻回 HPM：LPM 下写进显存要等约 1 s 才可见，动画会被吞掉。
@@ -1526,6 +1652,23 @@ void loop() {
     g_dirty = true;
   }
 
+  // 夜间档的**呈现吸收**（v0.2.0，ADR-0026 §5）。
+  //
+  // 这一条是整套夜间省电里最容易写错、也最容易被自己破坏的一条：
+  // 轮询到新数据 -> syncServerToState()/syncTodoToState() 置脏 -> 立刻画一帧。
+  // 于是「10 分钟拉一次」被一次到达事件打回「拉了就画」，省下的轮询又被画回去。
+  //
+  // 在夜间档里，脏标记只允许在「本轮跨过分钟」时被兑现；其余时刻一律丢弃
+  // —— 丢掉的不是数据（数据已经在 g_state 里），只是那一次重绘。下一个分钟
+  // 节拍会把最新状态整帧画上去，最多晚 60 s。
+  //
+  // 例外是**关于页**（含设置版面）：它不是「数据面板」，上面每一行的变化都
+  // 意味着人刚按过键；而且提示角标（对比度/"预留"）到期要擦掉，若被吸收，
+  // 一个 2 秒的角标会在夜里挂 60 秒。所以 about 开着时不做吸收。
+  if (g_night && !g_minuteTickNow && !g_state.about) {
+    g_dirty = false;
+  }
+
   if (g_dirty) {
     if (g_lpm) {
       g_lpm = false;
@@ -1533,6 +1676,7 @@ void loop() {
     }
     paint();
   }
+  g_minuteTickNow = false;  // 「本轮」用过了就作废，别让它跨轮生效
 
   // 空闲进 LPM：全反射屏不熄屏，只把面板自刷新降到低频。
   //
@@ -1545,7 +1689,11 @@ void loop() {
   // 按一下 BOOT 的响应是「NVS 写入 + 整行重画」，而 LPM 下这次写入要等
   // 约 1 秒才真正落到闪存。那一秒里按键像失灵 —— 用户不知道自己做错了
   // 什么，只会再按几下，于是连续写好几次。
-  const bool clockVisible = (!g_state.about && g_state.panel == 0);
+  //
+  // v0.2.0：夜间档下面板一**可以**进 LPM 了（ADR-0026）。原来不让它进的理由是
+  // 「每秒都要跳秒针，进出 LPM 反而更贵」；夜间档已经没有秒针，一分钟才写一次，
+  // 于是 LPM 的代价变成「分钟跳最多晚约 1 秒」，这是明写进 ADR 的已接受副作用。
+  const bool clockVisible = (!g_state.about && g_state.panel == 0 && !g_night);
   const bool settingsVisible = g_state.about && g_state.aboutSettings;
   if (!g_lpm && !clockVisible && !settingsVisible &&
       (millis() - g_lastActivityMs) > cfg::kIdleToLpmMs) {

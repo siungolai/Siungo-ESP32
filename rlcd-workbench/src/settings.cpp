@@ -110,8 +110,14 @@ void formatVolume(uint8_t idx, char *buf, size_t cap) {
   }
 }
 
-// 三行共用一套「开/关」文案。夜间静音的「开」指「开启夜间静音」，
-// 与另两项方向相反，但标签本身是完整主语，屏上读得通（v0.1.5 已就此确认）。
+// 三行共用一套「开/关」文案。夜间档的「开」指「夜里整套降级生效」，
+// 与「声音」「整点报时」两项的「开」方向相反（它们开 = 出声，它开 = 不出声），
+// 但标签本身是完整主语，屏上读得通（v0.1.5 已就此确认）。
+//
+// ⚠️ v0.2.0 起这个反向更极端一层：关掉「夜间档」不只是「夜里会响」，
+// 而是**放开全部耗电**（秒针照跳、每 15 s 拉快照、待办 5 min、宠物跑 8 Hz）。
+// 这是刻意的总闸语义（ADR-0026 §9），已写进 README 与关于页说明 ——
+// 将来若有人把它当 bug 报上来，先看那两处。
 void formatSwitch(uint8_t idx, char *buf, size_t cap) {
   snprintf(buf, cap, "%s", (idx == cfg::kSwitchOn) ? "\xE5\xBC\x80" : "\xE5\x85\xB3");
 }
@@ -132,7 +138,9 @@ const Item kTable[] = {
      formatVolume},
     {"\xE6\x95\xB4\xE7\x82\xB9\xE6\x8A\xA5\xE6\x97\xB6", cfg::kSoundCount, cfg::kSwitchOn, "chime",
      applyChime, formatSwitch},
-    {"\xE5\xA4\x9C\xE9\x97\xB4\xE9\x9D\x99\xE9\x9F\xB3", cfg::kSoundCount, cfg::kSwitchOn, "quiet",
+    // v0.2.0（docs/adr/0026 §9）：第 5 项从「夜间静音」改名「夜间档」，
+    // 语义从「一个后果」升级为「整套夜间行为的总闸」。字节串 = 夜间档。
+    {"\xE5\xA4\x9C\xE9\x97\xB4\xE6\xA1\xA3", cfg::kSoundCount, cfg::kSwitchOn, "quiet",
      applyQuiet, formatSwitch},
 };
 

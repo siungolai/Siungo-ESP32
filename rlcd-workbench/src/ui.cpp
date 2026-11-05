@@ -465,9 +465,14 @@ void drawLocal(U8G2 *g, const AppState &s) {
   // 基线 109：字高 62，墨迹顶落在 y=47，与右栏星期几基线齐平（§4.3）
   textCenter(g, 100, 109, buf);
 
-  g->setFont(F_SEC);
-  snprintf(buf, sizeof(buf), "%02d", s.second);
-  textCenter(g, 100, 138, buf);
+  // 秒数在夜间档内不画（v0.2.0，docs/adr/0026 §3）：这是整套夜间行为在屏上
+  // 唯一的可见证据 —— 否则「停了秒」与「秒针卡住不走了」在屏幕上无法区分，
+  // 而后者正是 v0.1.0 真实出现过的故障。空白就是「这里本来没有东西」。
+  if (!s.nightMode) {
+    g->setFont(F_SEC);
+    snprintf(buf, sizeof(buf), "%02d", s.second);
+    textCenter(g, 100, 138, buf);
+  }
 
   // 宠物（鹅）：严格 84x107（x 4..87 / y 159..265）。虚线占位框退场
   // （v0.1.3，docs/adr/0019 决定 1 / 决定 2）。
