@@ -91,6 +91,6 @@
 
 ## 许可
 
-[MIT](LICENSE) © 2026 siungolai
+[MITNC-1.0](LICENSE) © 2026 siungolai
 
 各子项目引用的第三方库遵循其自身协议 —— 目前只有 `blink3` 用到 [Adafruit NeoPixel](https://github.com/adafruit/Adafruit_NeoPixel)（BSD-3-Clause，由 PlatformIO 按需拉取，未 vendor 进本仓库）。
