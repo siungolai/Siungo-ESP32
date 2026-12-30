@@ -22,7 +22,8 @@ SNAPSHOT = {
     "swap_total_kb": 0, "swap_used_kb": 0, "load1_x100": 53,
     "disk_total_kb": 900, "disk_used_kb": 431, "disk_avail_kb": 469,
     "net_if": "eth0", "net_rx_bytes": 123456, "net_tx_bytes": 654321,
-    "svc_web": 1, "svc_api": 1, "svc_upload": 1, "cert_days": 87,
+    "svc_web": 1, "svc_select": 1, "svc_wb": 1, "svc_api": 1,
+    "svc_upload": 1, "svc_ma12": 1, "cert_days": 87,
 }
 MAILBOX = {
     "generated_at": "2026-10-18T04:00:00Z", "available": 1, "unread": 3,
