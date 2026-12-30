@@ -2,6 +2,7 @@ name: CI
 
 # Hosted CI 门禁（issue #3）：lint + test 两类步骤，job 名固定 build（PIPE-CI-001）。
 # 本地可复跑同名入口：scripts/ci/lint.sh、scripts/ci/test.sh（PIPE-IMPL-006）。
+# 资产/隐私门：scripts/ci/check-assets.ps1（issue #5，PIPE-CI-004）。
 
 on:
   pull_request:
@@ -30,3 +31,6 @@ jobs:
 
       - name: Test
         run: bash scripts/ci/test.sh
+
+      - name: Asset gate (check-assets)
+        run: pwsh -NoProfile -File scripts/ci/check-assets.ps1 -All
