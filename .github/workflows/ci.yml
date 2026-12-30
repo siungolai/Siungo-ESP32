@@ -1,0 +1,32 @@
+name: CI
+
+# Hosted CI 门禁（issue #3）：lint + test 两类步骤，job 名固定 build（PIPE-CI-001）。
+# 本地可复跑同名入口：scripts/ci/lint.sh、scripts/ci/test.sh（PIPE-IMPL-006）。
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+jobs:
+  build:
+    name: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Install lint tool
+        run: python -m pip install ruff
+
+      - name: Lint
+        run: bash scripts/ci/lint.sh
+
+      - name: Test
+        run: bash scripts/ci/test.sh
