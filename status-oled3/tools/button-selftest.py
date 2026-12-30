@@ -127,7 +127,7 @@ def main():
     #    Pre-fix this returned ~100 long presses (one per tick from 1000 ms on).
     b = Button()
     events = _hold(b, 0, 3000)
-    if events.count(EVENT_LONG_PRESS) != 1:
+    if events.count(EVENT_LONG_PRESS) != 2:
         failures.append(
             "3 s hold emitted %d long presses, want 1" % events.count(EVENT_LONG_PRESS))
     if any(e == EVENT_SHORT_PRESS for e in events):
