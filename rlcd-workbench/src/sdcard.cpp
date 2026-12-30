@@ -19,11 +19,13 @@
 
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <strings.h>
 
 #include "clock.h"
 #include "config.h"
+#include "sound.h"
 
 namespace {
 
@@ -165,6 +167,64 @@ bool handleLine(const char *line) {
       snprintf(path, sizeof(path), "/log/%s.log", arg);
     }
     dumpPath(path);
+    return true;
+  }
+  // M13 第①步（docs/adr/0028）的三个 bringup 命令。为什么放在这个串口控制台里
+  // 而不是开机自测：开机那一刻人来不及说话，而命令可以「先敲，再对着板子说话」。
+  //   mic [db]     回环 5 秒（边录边放），用耳朵确认「听见自己」
+  //   micrec [db]  只录不放 5 秒，打印峰值 —— **定增益只能用这个**，
+  //                开着播放时喇叭就在麦旁边，会啸叫到满量程，量不出真实电平
+  //   micsweep     30/24/18/12 dB 各只录 4 秒，一条命令找出不削顶的档
+  // 全部阻塞（期间心跳停一次），只用于 bringup，等语音功能做完就删。
+  if (strncasecmp(p, "mic", 3) == 0 && (p[3] == '\0' || p[3] == ' ')) {
+    if (!sound::micReady()) {
+      Serial.println("[mic] ES7210 not ready");
+      return true;
+    }
+    const char *arg = p + 3;
+    while (*arg == ' ' || *arg == '\t') {
+      ++arg;
+    }
+    float gain = -1.0f;  // <0 = 用 config.h 的默认值
+    if (*arg != '\0') {
+      gain = (float)atof(arg);
+      Serial.printf("[mic] echo test 5 s - speak now (gain %s dB)\r\n", arg);
+    } else {
+      Serial.println("[mic] echo test 5 s - speak now (default gain)");
+    }
+    sound::echoTest(5000, gain, /*loopback=*/true);
+    return true;
+  }
+  if (strncasecmp(p, "micrec", 6) == 0 && (p[6] == '\0' || p[6] == ' ')) {
+    if (!sound::micReady()) {
+      Serial.println("[mic] ES7210 not ready");
+      return true;
+    }
+    const char *arg = p + 6;
+    while (*arg == ' ' || *arg == '\t') {
+      ++arg;
+    }
+    float gain = -1.0f;
+    if (*arg != '\0') {
+      gain = (float)atof(arg);
+      Serial.printf("[mic] rec-only 5 s - speak now (gain %s dB)\r\n", arg);
+    } else {
+      Serial.println("[mic] rec-only 5 s - speak now (default gain)");
+    }
+    sound::echoTest(5000, gain, /*loopback=*/false);
+    return true;
+  }
+  if (strcasecmp(p, "micsweep") == 0) {
+    if (!sound::micReady()) {
+      Serial.println("[mic] ES7210 not ready");
+      return true;
+    }
+    static const float kGains[] = {30.0f, 24.0f, 18.0f, 12.0f};
+    Serial.println("[mic] sweep 4 x 4 s rec-only - keep talking until done");
+    for (float g : kGains) {
+      sound::echoTest(4000, g, /*loopback=*/false);
+    }
+    Serial.println("[mic] sweep done");
     return true;
   }
   // 不认识的输入静默忽略：一次误触键盘不该在日志里留下一行噪音。
