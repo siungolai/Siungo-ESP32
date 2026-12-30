@@ -2,16 +2,14 @@
 # ---------------------------------------------------------------------------
 # test.sh —— 仓库离线自测入口（hosted CI 与本地同名入口一致）
 #
-# 收拢在基线 0993fff 上已验证可离线通过的自测：
+# 收拢在基线已验证可离线通过的自测：
 #   - status-oled3/tools/button-selftest.py
 #   - status-oled3/tools/check-row-overlap-selftest.py
 #   - status-oled3/tools/jsonfield-selftest.py
+#   - status-oled3/tools/status-check-size-selftest.py
 #   - status-oled/tools/check_layout.py
 #   - status-oled/tools/test-hooks.sh（sh 运行，18 个用例）
 #   - clock-oled/tools/check-font-coverage.py
-#
-# 注意：status-oled3/tools/status-check-size-selftest.py 在基线失败，
-# 不在本门禁内（另开 issue 跟进）。
 #
 # 退出码：0 = 全部通过；非 0 = 存在失败用例。
 # 用法：sh scripts/ci/test.sh
@@ -54,6 +52,7 @@ run_py() {
 run_py status-oled3/tools/button-selftest.py
 run_py status-oled3/tools/check-row-overlap-selftest.py
 run_py status-oled3/tools/jsonfield-selftest.py
+run_py status-oled3/tools/status-check-size-selftest.py
 run_py status-oled/tools/check_layout.py
 run_py clock-oled/tools/check-font-coverage.py
 

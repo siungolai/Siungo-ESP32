@@ -19,13 +19,16 @@ _spec = importlib.util.spec_from_file_location("status_check", CHECKER)
 sc = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(sc)
 
+# Must mirror the snapshot.json list in docs/server/status-check.py REQUIRED.
 FIELDS = [
     "generated_at", "sys_uptime_s", "cpu_pct",
     "mem_total_kb", "mem_used_kb", "mem_free_kb",
     "swap_total_kb", "swap_used_kb", "load1_x100",
     "disk_total_kb", "disk_used_kb", "disk_avail_kb",
     "net_if", "net_rx_bytes", "net_tx_bytes",
-    "svc_web", "svc_api", "svc_upload", "cert_days",
+    "svc_web", "svc_select", "svc_wb",
+    "svc_api", "svc_upload", "svc_ma12",
+    "cert_days",
 ]
 
 
@@ -36,7 +39,8 @@ def make_doc(net_if="eth0"):
         "mem_free_kb": 500, "swap_total_kb": 0, "swap_used_kb": 0,
         "load1_x100": 42, "disk_total_kb": 900, "disk_used_kb": 400,
         "disk_avail_kb": 500, "net_if": net_if, "net_rx_bytes": 1,
-        "net_tx_bytes": 2, "svc_web": 1, "svc_api": 1, "svc_upload": 1,
+        "net_tx_bytes": 2, "svc_web": 1, "svc_select": 1, "svc_wb": 1,
+        "svc_api": 1, "svc_upload": 1, "svc_ma12": 1,
         "cert_days": 30,
     }
 
