@@ -25,6 +25,23 @@ bool playChime();
 // 播一段方波，时长毫秒。kSoundSelfTest 用。
 bool playTone(uint16_t hz, uint32_t ms);
 
+// ---- 输入通路（M13 第①步，docs/adr/0028）----
+//
+// 本板两颗 MEMS 麦 -> ES7210（I2C 0x40）-> 同一个 I2S_NUM_0 的 RX 通道。
+// 这一层只回答「录不录得到」，不做 VAD、不做编码、不认「该不该录」——
+// 后者与上传、ASR、切分一起属 M13 后续步骤。
+
+// begin() 里 ES7210 是否建起来了。false 时 echoTest() 直接返回 false。
+bool micReady();
+
+// 回环自测：录 ms 毫秒，并打印两声道峰值。
+// loopback=true（默认）边录边原样送喇叭——用耳朵确认「听见自己」；
+// loopback=false 只录不放——**定增益必须用这个**：喇叭就在麦克风旁边，
+// 开着播放会形成声反馈啸叫，峰值恒为满量程，量不出真实电平。
+// gainDb < 0 时用 config.h 的 kVoiceMicGainDb，不必重烧即可现场试。
+// 返回 false = 麦克风通路没通（看串口那行 [mic] 的原因）。
+bool echoTest(uint32_t ms, float gainDb = -1.0f, bool loopback = true);
+
 // 上一次 begin() 失败的原因（ASCII）。成功时返回 "ok"。
 const char *reason();
 

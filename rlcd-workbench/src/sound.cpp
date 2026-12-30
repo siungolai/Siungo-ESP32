@@ -15,6 +15,7 @@
 
 #include <Arduino.h>
 
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -49,6 +50,16 @@ const audio_codec_gpio_if_t *g_gpio_if = nullptr;
 const audio_codec_if_t *g_codec_if = nullptr;
 esp_codec_dev_handle_t g_out = nullptr;
 i2s_chan_handle_t g_tx = nullptr;
+
+// ---- 输入方向（M13 第①步，docs/adr/0028）----
+// RX 与 TX 挂在**同一个 I2S_NUM_0** 上（i2s_new_channel 一次建两个 handle）。
+// 为什么不是 port 1：官方 board_cfg.txt 的 S3_Korvo_V2 块 in 没写 i2s_port。
+i2s_chan_handle_t g_rx = nullptr;
+const audio_codec_ctrl_if_t *g_mic_ctrl_if = nullptr;
+const audio_codec_if_t *g_mic_if = nullptr;
+esp_codec_dev_handle_t g_in = nullptr;
+// 与 g_opened 同理：自己记「输入流开了没有」，不信 esp_codec_dev_open 的返回。
+bool g_in_opened = false;
 
 // open 之后到第一次写数据之间等多久。NS4150B 使能到稳定输出有建立时间，
 // 官方 codec_board 的全套初始化本身耗了几百毫秒，这个延时被掩盖掉了；
@@ -264,12 +275,16 @@ bool begin() {
   }
   g_reason = "starting";
 
-  // ---- 1. I2S 发送通道 ----
+  // ---- 1. I2S 收发双通道 ----
   // 注意：这一层必须自己建通道。esp_codec_dev 的 _i2s_data_open 只记录
   // tx_handle/rx_handle 指针，不建通道（读过它的实现确认过）。
+  //
+  // v0.1.5–v0.2.3 这里传的是 `&g_tx, nullptr`（只建 TX）；M13 第①步改成
+  // 一次建两个 handle。**必须在同一处建**：一个 I2S_NUM_0 只能 new 一次通道，
+  // 分两次调用会拿到 ESP_ERR_NOT_FOUND。
   i2s_chan_config_t chanCfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
   chanCfg.auto_clear = true;  // 欠载时自动填 0，而不是重复上次数据
-  esp_err_t err = i2s_new_channel(&chanCfg, &g_tx, nullptr);
+  esp_err_t err = i2s_new_channel(&chanCfg, &g_tx, &g_rx);
   if (err != ESP_OK) {
     ESP_LOGE(kTag, "i2s_new_channel failed: %d", (int)err);
     setReason("i2s channel");
@@ -286,12 +301,22 @@ bool begin() {
   stdCfg.gpio_cfg.bclk = (gpio_num_t)cfg::kI2sBclk;
   stdCfg.gpio_cfg.ws = (gpio_num_t)cfg::kI2sWs;
   stdCfg.gpio_cfg.dout = (gpio_num_t)cfg::kI2sDout;
-  stdCfg.gpio_cfg.din = I2S_GPIO_UNUSED;  // 只播放，不接录音方向
+  stdCfg.gpio_cfg.din = I2S_GPIO_UNUSED;  // TX 不读数据；RX 另有一份配置（见下）
   err = i2s_channel_init_std_mode(g_tx, &stdCfg);
   if (err != ESP_OK) {
     ESP_LOGE(kTag, "i2s init std failed: %d", (int)err);
     setReason("i2s std");
     return false;
+  }
+
+  // RX 通道：与 TX 共用 BCLK/WS/MCLK，只有数据方向那根脚相反。
+  // 失败不致命 —— 没有麦克风也要能响提示音，所以这里不 return false。
+  i2s_std_config_t rxCfg = stdCfg;
+  rxCfg.gpio_cfg.din = (gpio_num_t)cfg::kI2sDin;
+  rxCfg.gpio_cfg.dout = I2S_GPIO_UNUSED;
+  err = i2s_channel_init_std_mode(g_rx, &rxCfg);
+  if (err != ESP_OK) {
+    logLine("[mic] i2s rx init failed: %d - mic disabled", (int)err);
   }
 
   // ---- 2. codec 三层接口 ----
@@ -322,11 +347,13 @@ bool begin() {
     return false;
   }
 
-  // I2S data：把上面建好的 tx handle 塞给它。
+  // I2S data：把上面建好的两个 handle 都塞给它。同一个 data_if 同时服务
+  // ES8311（OUT）与 ES7210（IN）—— 官方 codec_board 里这正对应
+  // `same_codec == false && same_i2s == true` 那条分支（data_if 复用，dev 各建一个）。
   audio_codec_i2s_cfg_t i2sCfg = {};
   i2sCfg.port = I2S_NUM_0;
   i2sCfg.tx_handle = g_tx;
-  i2sCfg.rx_handle = nullptr;
+  i2sCfg.rx_handle = g_rx;
   g_data_if = audio_codec_new_i2s_data(&i2sCfg);
   if (g_data_if == nullptr) {
     ESP_LOGE(kTag, "data_if failed");
@@ -379,10 +406,43 @@ bool begin() {
     return false;
   }
 
+  // ---- 3b. ES7210（M13 第①步，docs/adr/0028）----
+  // 三条失败路径一律只降级、**不 return false**：麦克风没通也要能响提示音，
+  // 这条路和播放互不依赖（同一个 data_if，两个 dev）。
+  audio_codec_i2c_cfg_t micI2cCfg = i2cCfg;
+  micI2cCfg.addr = (uint8_t)(cfg::kAddrEs7210 << 1);  // 同样 <<1，见上
+  g_mic_ctrl_if = audio_codec_new_i2c_ctrl(&micI2cCfg);
+  if (g_mic_ctrl_if == nullptr) {
+    logLine("[mic] es7210 ctrl_if failed - mic disabled");
+  } else {
+    es7210_codec_cfg_t micCfg = {};
+    micCfg.ctrl_if = g_mic_ctrl_if;
+    // 其余三个字段**故意保持 0**，每个含义都能在驱动里查到：
+    //   master_mode=false -> I2S 主机仍是 ESP32，ES7210 作从；
+    //   mic_selected=0    -> es7210.c:452-454 取默认 MIC1|MIC2 两路；<3 路不触发
+    //                        TDM（:486），与 16 bit 立体声严丝合缝；
+    //   mclk_div=0        -> :463-464 取 MCLK_DEFAULT_DIV（256），与 TX 侧一致。
+    g_mic_if = es7210_codec_new(&micCfg);
+    if (g_mic_if == nullptr) {
+      logLine("[mic] es7210_codec_new failed - mic disabled");
+    } else {
+      esp_codec_dev_cfg_t micDevCfg = {};
+      micDevCfg.dev_type = ESP_CODEC_DEV_TYPE_IN;
+      micDevCfg.codec_if = g_mic_if;
+      micDevCfg.data_if = g_data_if;
+      g_in = esp_codec_dev_new(&micDevCfg);
+      if (g_in == nullptr) {
+        logLine("[mic] esp_codec_dev_new(IN) failed - mic disabled");
+      }
+    }
+  }
+
   g_ready = true;
   g_reason = "ok";
   logLine("[SND] ES8311 ready (%u Hz, %u ch, %u bit)", (unsigned)kSampleRate,
           (unsigned)kChannel, (unsigned)kBits);
+  logLine("[mic] ES7210 %s, gain %.1f dB", (g_in != nullptr ? "ready" : "NOT ready"),
+          cfg::kVoiceMicGainDb);
 
   // ---- 4. 可选自检 ----
   // 修 bug 用的一次性开关，正常版本为 false（config.h）。
@@ -391,6 +451,12 @@ bool begin() {
   // 两组行为的唯一差别就是音频长度 —— 长音覆盖了开流关流的固定开销。
   if (cfg::kSoundSelfTest) {
     playTone(1000, cfg::kSoundSelfTestMs);
+  }
+
+  // ---- 5. 麦克风回环自测（M13 第①步的 bringup 仪器）----
+  // 放在自检音之后：先证明喇叭响，再证明麦克风。阻塞 kVoiceEchoTestMs 毫秒。
+  if (cfg::kVoiceEchoTest) {
+    echoTest(cfg::kVoiceEchoTestMs);
   }
   return true;
 }
@@ -438,6 +504,123 @@ bool playChime() {
     ok = true;
   } while (false);
   closeStream();
+  g_busy = false;
+  return ok;
+}
+
+// ---- 输入通路（M13 第①步，docs/adr/0028）----
+
+bool micReady() { return g_in != nullptr; }
+
+bool echoTest(uint32_t ms, float gainDb, bool loopback) {
+  if (!g_ready || g_in == nullptr || ms == 0 || g_busy) {
+    logLine("[mic] echo skipped (in=%s ready=%d busy=%d)", (g_in != nullptr ? "up" : "down"),
+            (int)g_ready, (int)g_busy);
+    return false;
+  }
+  g_busy = true;
+
+  // 两声道峰值分开记：ES7210 默认选 MIC1|MIC2，但板上是差分接法，
+  // 到底哪一路有信号只能靠这两个数说话。都接近 0 就是没录到。
+  uint32_t peak0 = 0;
+  uint32_t peak1 = 0;
+  // 均值与 RMS 一起算：只看峰值分不清「真有声音」和「有直流偏置」——
+  // L 通道在 12 dB 仍顶满量程时，靠 mean 就能判断是偏置还是真信号。
+  int64_t sum0 = 0;
+  int64_t sum1 = 0;
+  int64_t sq0 = 0;
+  int64_t sq1 = 0;
+  uint32_t counted = 0;
+  int16_t buf[kChunkBytes / 2] = {};
+  bool ok = false;
+
+  do {
+    // 输入流的采样格式必须与 TX 侧一致（同一个 I2S，共用 BCLK/WS）。
+    esp_codec_dev_sample_info_t fs = {};
+    fs.sample_rate = kSampleRate;
+    fs.channel = kChannel;
+    fs.bits_per_sample = kBits;
+    fs.channel_mask = 0;
+
+    const int inRet = esp_codec_dev_open(g_in, &fs);
+    if (inRet != ESP_CODEC_DEV_OK) {
+      logLine("[mic] open failed: %d", inRet);
+      break;
+    }
+    g_in_opened = true;
+
+    // 增益同样必须 open 之后设 —— es7210 内部靠 is_open 门控（es7210.c:386）。
+    // 现场可调：`mic` 命令带参数时用那个值，否则用 config.h 的默认值。
+    const float gain = (gainDb < 0.0f) ? cfg::kVoiceMicGainDb : gainDb;
+    const int gainRet = esp_codec_dev_set_in_gain(g_in, gain);
+    if (gainRet != ESP_CODEC_DEV_OK) {
+      logLine("[mic] set_in_gain(%.1f) failed: %d", gain, gainRet);
+    }
+
+    if (loopback) {
+      if (!openStream()) {
+        logLine("[mic] echo aborted: speaker stream failed");
+        break;
+      }
+    }
+    // openStream 里那次 esp_codec_dev_open 会把本端口的通道关掉（见它的长注释），
+    // TX 已在里面重新使能；RX 得自己开。只录不放时也必须开。
+    i2s_channel_enable(g_rx);
+
+    const uint32_t start = millis();
+    uint32_t frames = 0;
+    int readErrs = 0;
+    while (millis() - start < ms) {
+      const int rd = esp_codec_dev_read(g_in, buf, (int)kChunkBytes);
+      if (rd != ESP_CODEC_DEV_OK) {
+        // 单次超时（驱动内部 1000 ms）不该让整段自测失败；连错 20 次才放弃。
+        if (++readErrs > 20) {
+          logLine("[mic] read failed %d times, giving up", readErrs);
+          break;
+        }
+        continue;
+      }
+      const int n = (int)(kChunkBytes / 2);
+      for (int i = 0; i + 1 < n; i += 2) {
+        const int l = (int)buf[i];
+        const int r = (int)buf[i + 1];
+        const uint32_t al = (uint32_t)(l < 0 ? -l : l);
+        const uint32_t ar = (uint32_t)(r < 0 ? -r : r);
+        if (al > peak0) {
+          peak0 = al;
+        }
+        if (ar > peak1) {
+          peak1 = ar;
+        }
+        sum0 += l;
+        sum1 += r;
+        sq0 += (int64_t)l * l;
+        sq1 += (int64_t)r * r;
+        counted += 2;
+      }
+      // 回环时原样送回喇叭：耳朵听到自己说话即通路成立。
+      if (loopback) {
+        esp_codec_dev_write(g_out, buf, (int)kChunkBytes);
+      }
+      frames += kChunkBytes / 4;  // 4 字节一帧（2 ch × 16 bit）
+    }
+    const int32_t nsamp = (int32_t)(counted / 2);
+    const long meanL = nsamp > 0 ? (long)(sum0 / nsamp) : 0;
+    const long meanR = nsamp > 0 ? (long)(sum1 / nsamp) : 0;
+    const long rmsL = nsamp > 0 ? (long)sqrt((double)sq0 / nsamp) : 0;
+    const long rmsR = nsamp > 0 ? (long)sqrt((double)sq1 / nsamp) : 0;
+    logLine("[mic] echo %lu ms, %lu frames, gain %.1f dB%s", (unsigned long)ms,
+            (unsigned long)frames, (double)gain, loopback ? "" : " [rec-only]");
+    logLine("[mic] peak L=%lu R=%lu | mean L=%ld R=%ld | rms L=%ld R=%ld (16bit FS=32767)",
+            (unsigned long)peak0, (unsigned long)peak1, meanL, meanR, rmsL, rmsR);
+    ok = true;
+  } while (false);
+
+  closeStream();
+  if (g_in_opened) {
+    esp_codec_dev_close(g_in);
+    g_in_opened = false;
+  }
   g_busy = false;
   return ok;
 }
