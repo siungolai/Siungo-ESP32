@@ -122,6 +122,21 @@ function Get-UrlHost {
     return ''
 }
 
+# 可注册域后缀匹配：host 等于白名单条目，或以 .条目 结尾（大小写不敏感）。
+# 不用子串包含，避免 siungo.top.evil.example、evil-siungo.top 这类伪冒域名混过。
+function Test-AllowedHost {
+    param([string]$HostName)
+    if ([string]::IsNullOrWhiteSpace($HostName)) { return $false }
+    $hostLower = $HostName.TrimEnd('.').ToLowerInvariant()
+    foreach ($wl in $allowDomains) {
+        $wlLower = $wl.Trim().ToLowerInvariant()
+        if (-not $wlLower) { continue }
+        if ($hostLower -eq $wlLower) { return $true }
+        if ($hostLower.EndsWith('.' + $wlLower)) { return $true }
+    }
+    return $false
+}
+
 # ---------- 收集待检文件 ----------
 Push-Location -LiteralPath $repoRoot
 try {
@@ -236,10 +251,7 @@ foreach ($rel in $files) {
     foreach ($m in [regex]::Matches($text, $urlRegex)) {
         $hostName = Get-UrlHost -Url $m.Value
         if (-not $hostName) { continue }
-        $hostOk = $false
-        foreach ($wl in $allowDomains) {
-            if ($hostName -match [regex]::Escape($wl)) { $hostOk = $true; break }
-        }
+        $hostOk = Test-AllowedHost -HostName $hostName
         if (-not $hostOk) {
             Write-Output "POLICY: ${rel}: 内容命中非白名单域名: $($m.Value)"
             $violations++
