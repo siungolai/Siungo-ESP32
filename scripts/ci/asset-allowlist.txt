@@ -1,17 +1,13 @@
 ﻿# 资产门域名允许清单
 # 格式：域名 理由 日期
 # 新增条目必须填写公开可核实的理由与登记日期，不得只放域名；
-# 域名按最小必要登记，匹配方式为子串匹配（覆盖同域子域）。
-github.com           GitHub 源码与依赖引用常见公开域名          2026-12-30
-gitee.com            Gitee 公开仓库域名                          2026-12-30
-localhost            本机回环地址示例                            2026-12-30
-127.0.0.1            本机回环地址示例                            2026-12-30
-example.com         文档占位示例域名                             2026-12-30
-w3.org              W3C 标准规范文档域名                         2026-12-30
-openxmlformats.org  OOXML 规范文档域名                           2026-12-30
-docs.waveshare.net  HARDWARE.md 微雪官方板卡文档链接（ESP32-S3-RLCD-4.2）  2026-12-30
-apache.org          rlcd-workbench/lib/esp_codec_dev/LICENSE Apache-2.0 许可证链接 2026-12-30
+# 域名按最小必要登记；匹配方式为可注册域后缀匹配：host 等于条目，或以 .条目 结尾（大小写不敏感）。
+github.com           README.md:96 Adafruit NeoPixel 源码引用链接          2026-12-30
+127.0.0.1            文档与服务器脚本本机回环探针示例（GLOSSARY.md、status-oled3/docs/server）  2026-12-30
+example.com          rlcd-workbench 固件占位示例域名（config.h / secrets.h.example 默认值）  2026-12-30
+docs.waveshare.net   HARDWARE.md 微雪官方板卡文档链接（ESP32-S3-RLCD-4.2）  2026-12-30
+apache.org           rlcd-workbench/lib/esp_codec_dev/LICENSE Apache-2.0 许可证链接  2026-12-30
 components.espressif.com  esp_codec_dev/README.md Espressif 组件注册表链接  2026-12-30
-siungo.top          status-oled3 公开项目文档与公开端点示例（www/select/wb/studio 等子域） 2026-12-30
-espressif.com       HARDWARE.md ESP32-S3 官方数据手册链接       2026-12-30
-ti.com              HARDWARE.md TCA9548A 官方数据手册链接       2026-12-30
+siungo.top           status-oled3 公开项目文档与公开端点示例（www/select/wb/studio 等子域） 2026-12-30
+espressif.com        HARDWARE.md ESP32-S3 官方数据手册链接（www.espressif.com）  2026-12-30
+ti.com               HARDWARE.md TCA9548A 官方数据手册链接（www.ti.com）  2026-12-30
