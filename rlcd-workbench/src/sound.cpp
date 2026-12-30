@@ -78,6 +78,12 @@ constexpr uint8_t kBits = 16;
 // 写调用太密。512 B = 8 ms，够平滑又不占太多栈。
 constexpr size_t kChunkBytes = 512;
 
+// 录音开头预热排空帧数。RX 使能后前约 32 ms（512 帧 @16 kHz）是 ADC/DMA
+// 启动窗口，里面夹着满量程残留样本；先读丢弃再累计统计，避免开头残差被
+// 峰值统计当成触顶（issue #16 探针实测：排空前开头帧 170–225 满量程，
+// 排空后两声道满量程计数为 0）。
+constexpr uint32_t kWarmupFrames = 512;
+
 void setReason(const char *why) { g_reason = why; }
 
 // 串口台账。**不要用 ESP_LOGI / ESP_LOGW 打这里要看的东西**。
@@ -171,9 +177,9 @@ bool openStream() {
   // been enabled yet` 就是这个 bug 的心跳：它每次 open 都打一遍，说明每次都在
   // 关一个本来就关着的通道。早先把它当「无害副作用」放过，代价是白烧两版固件。
   //
-  // 修法：自己 enable。重复 enable 由 IDF 返回 ESP_ERR_INVALID_STATE 吃掉，
-  // 不影响正常路径。
-  i2s_channel_enable(g_tx);
+  // 修法：自己 enable。这里走 data_if 的使能入口（与 open 内部同一条路径），
+  // 由驱动层按通道状态门控：已使能时跳过冗余调用，不再触发 IDF 已使能态报错。
+  g_data_if->enable(g_data_if, ESP_CODEC_DEV_TYPE_OUT, true);
 
   // 等功放建立。这一步不能省 —— 见 kPaSettleMs 的注释。
   delay(kPaSettleMs);
@@ -564,8 +570,21 @@ bool echoTest(uint32_t ms, float gainDb, bool loopback) {
       }
     }
     // openStream 里那次 esp_codec_dev_open 会把本端口的通道关掉（见它的长注释），
-    // TX 已在里面重新使能；RX 得自己开。只录不放时也必须开。
-    i2s_channel_enable(g_rx);
+    // TX 已在里面重新使能；RX 同样走 data_if 使能入口，由驱动层状态门控，
+    // 不重复进 IDF。只录不放时也必须开。
+    g_data_if->enable(g_data_if, ESP_CODEC_DEV_TYPE_IN, true);
+
+    // 预热排空：丢掉启动窗口内的开头样本，再进入统计窗口（理由见 kWarmupFrames）。
+    {
+      uint32_t warm = 0;
+      while (warm < kWarmupFrames) {
+        const int rd = esp_codec_dev_read(g_in, buf, (int)kChunkBytes);
+        if (rd != ESP_CODEC_DEV_OK) {
+          break;
+        }
+        warm += kChunkBytes / 4;
+      }
+    }
 
     const uint32_t start = millis();
     uint32_t frames = 0;

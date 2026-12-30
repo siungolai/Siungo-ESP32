@@ -29,6 +29,8 @@ typedef struct {
     void                       *in_handle;
     bool                        out_enable;
     bool                        in_enable;
+    bool                        tx_on;
+    bool                        rx_on;
     bool                        in_disable_pending;
     bool                        out_disable_pending;
     bool                        in_reconfig;
@@ -65,11 +67,21 @@ static int _i2s_drv_enable(i2s_data_t *i2s_data, bool playback, bool enable)
     if (channel == NULL) {
         return ESP_CODEC_DEV_NOT_FOUND;
     }
+    // 状态门控：通道已处于目标态时不再重复进 IDF。IDF 对「已使能再 enable」
+    // 和「已关闭再 disable」都会打 ERROR 日志（already enabled / not enabled yet），
+    // 这里按自己维护的 tx_on/rx_on 跳过冗余调用。
+    bool *on = playback ? &i2s_data->tx_on : &i2s_data->rx_on;
+    if (*on == enable) {
+        return ESP_CODEC_DEV_OK;
+    }
     int ret;
     if (enable) {
         ret = i2s_channel_enable(channel);
     } else {
         ret = i2s_channel_disable(channel);
+    }
+    if (ret == ESP_OK) {
+        *on = enable;
     }
     return ret == ESP_OK ? ESP_CODEC_DEV_OK : ESP_CODEC_DEV_DRV_ERR;
 #endif
