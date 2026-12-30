@@ -57,19 +57,46 @@ constexpr uint32_t kI2cClockHz = 400000;
 constexpr uint8_t kAddrShtc3 = 0x70;   // 温湿度
 constexpr uint8_t kAddrRtc = 0x51;     // PCF85063 时钟（M2 第 5 步才用）
 constexpr uint8_t kAddrEs8311 = 0x18;  // 音频 codec（v0.1.5 起用于提示音，ADR-0022）
-constexpr uint8_t kAddrEs7210 = 0x40;  // 音频 ADC（仍不用：录音仍延期，ADR-0011）
+constexpr uint8_t kAddrEs7210 = 0x40;  // 音频 ADC（M13 第①步接回来，ADR-0028）
 
 // ---- I2S 与功放（v0.1.5，docs/adr/0022）----
-// 与 ES8311 同一组 I2S。ES8311 与 ES7210 共用这组脚，本次只用输出方向。
-// 引脚来自官方 board_cfg.txt 的 S3_RLCD_4_2 块，与 HARDWARE.md §11.8 逐项一致。
+// 与 ES8311 同一组 I2S。ES8311 与 ES7210 共用这组脚。
+// v0.1.5–v0.2.3 只建了 TX 通道；M13 第①步（docs/adr/0028）把 RX 也建起来。
+//
+// 关键事实：官方 board_cfg.txt 里本板对应的 `Board: S3_Korvo_V2` 块，
+// in 只有 `{codec: ES7210}`，**没写 i2s_port** —— 即录音与播放同一个端口
+// （I2S_NUM_0 上的 tx + rx 双通道），不是别的板型那样的 port 1。
+// 这条读错过一次，改前先看 board_cfg.txt:9。
 constexpr int kI2sMclk = 16;
 constexpr int kI2sBclk = 9;
 constexpr int kI2sWs = 45;
-constexpr int kI2sDin = 10;   // 录音方向，本次不用
-constexpr int kI2sDout = 8;   // 播放方向
+constexpr int kI2sDin = 10;   // 录音方向（ES7210 -> ESP32），M13 起启用
+constexpr int kI2sDout = 8;   // 播放方向（ESP32 -> ES8311）
 // NS4150B 功放使能。高有效；但**不要自己 toggle** —— esp_codec_dev 的
 // disable_when_closed 默认 true，open/close 时驱动会成对开关它（ADR-0022 事实盘点）。
 constexpr int kPaCtrl = 46;
+
+// ---- 语音输入通路（M13 第①步，2026-11-05，docs/adr/0028）----
+// 板载两颗 MEMS 麦焊死在板上（官方照片丝印 MIC1/MIC2，差分进 ES7210）。
+// platformio.ini 从 ADR-0022 起把整条录音路径裁掉了；这一步把驱动与 RX 通道接回来。
+//
+// 本步的验收边界：**只做到「能录到声音」** —— 开机回环自测（录什么立刻放什么），
+// 听见自己说话即通。上传、ASR、切分属于 M13 后续步骤，届时才有 voice.cpp。
+//
+// 开关是 bringup 仪器，正常固件必须 false：开了会阻塞开机 kVoiceEchoTestMs 毫秒
+// （回环本身就是自测，没有别的输出方式能证明「录到了」）。
+constexpr bool kVoiceEchoTest = false;
+constexpr uint32_t kVoiceEchoTestMs = 5000;
+
+// 麦克风增益。官方 codec_init.c:510 默认 `esp_codec_dev_set_in_gain(record_dev, 30.0)`，
+// 而官方例程 07_Audio_Test 用 `CodecPort_SetMicGain(35)` 又高 5 dB。
+//
+// 实测不用那两个值：30 dB 下正常说话就顶到满量程（peak 28160~32767），
+// 12 dB 时同一段话 peak 只有 5355（约 -15.7 dBFS）。18 dB 落在中间，
+// peak 约 11374（-9 dBFS）—— 留 9 dB 余量给「凑近说话/大声」的场合。
+// 定档方法写在 sound.h 的 echoTest 注释里：**必须只录不放**（`micrec 18`），
+// 回环时喇叭就在麦旁边，啸叫会把峰值顶满，量不出真实电平。
+constexpr float kVoiceMicGainDb = 18.0f;
 
 // ---- SHTC3 温度补偿 ----
 // 官方 BSP 的换算式是 175*raw/65536 - 45 - 4，比数据手册多减 4 °C

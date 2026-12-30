@@ -13,12 +13,11 @@
 
 #include "../device/include/es8311_codec.h"
 
-// rlcd-workbench 本地裁剪：es7210_adc.h 被注释掉。
-// 本板确有 ES7210（双麦 ADC），但 v0.1.5 只做播放、录音仍延期（ADR-0011），
-// 而顶层 esp_codec_dev 里没有任何一处按类型引用 es7210 —— 剪掉省钱，
-// 且让「不碰麦克风」这件事在编译期就成立。
-// 要恢复录音时：取消下面那行注释，并把 device/es7210/ 一起拷回来。
-// #include "../device/include/es7210_adc.h"
+// rlcd-workbench 本地裁剪：这里原本注释掉了 es7210_adc.h。
+// 本板确有 ES7210（双麦 ADC），v0.1.5 只做播放所以剪掉省钱。
+// M13 第①步（docs/adr/0028，2026-11-05）恢复录音通路，于是把它放开，
+// 并把 device/es7210/ 拷回本地库（版本与 es8311 同源，取自官方 07_Audio_Test）。
+#include "../device/include/es7210_adc.h"
 
 
 
