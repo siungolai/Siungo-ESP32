@@ -273,9 +273,10 @@ constexpr int kMaxServers = 4;
 #define RLCD_SERVER_COUNT 1
 #endif
 constexpr int kServerCountRaw = RLCD_SERVER_COUNT;
-// 超上限（<1 或 >4）时按 4 截断；snapshot::begin() 会在开机串口打一行 out-of-range，不静默。
+// 越界（<1 或 >4）一律忽略，kServerCount 回退缺省 1（不截断到 kMaxServers）；
+// snapshot::begin() 会在开机串口打一行 out-of-range，不静默。
 constexpr int kServerCount =
-    (kServerCountRaw >= 1 && kServerCountRaw <= kMaxServers) ? kServerCountRaw : kMaxServers;
+    (kServerCountRaw >= 1 && kServerCountRaw <= kMaxServers) ? kServerCountRaw : 1;
 constexpr bool kServerCountOutOfRange = (kServerCountRaw < 1 || kServerCountRaw > kMaxServers);
 
 // 服务器屏上别名（缺省 主机A/B/C/D；本地 secrets.h 可用 RLCD_SERVER_i_ALIAS 覆盖）。

@@ -244,6 +244,8 @@ void begin() {
     g_failStreak[i] = 0;
   }
   g_force = true;  // 开机立刻各拉一次，不等首个 15 秒周期
+  // 越界（<1 或 >4）已在编译期回退缺省 1；这里只打一行日志不静默。日志仅 ASCII，
+  // 不含主机名 / 别名 / 密钥。
   if (cfg::kServerCountOutOfRange) {
     logLine("[snap] server count out of range");
   }

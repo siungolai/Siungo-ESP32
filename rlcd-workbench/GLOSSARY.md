@@ -85,7 +85,7 @@ _Avoid_: 充电状态图标、充电中标志
 ## 数据层
 
 **指标快照（snapshot.json）**：
-服务器上由 cron 脚本采集的一组本机运行指标（CPU / 内存 / 负载 / 磁盘 / 网卡 / 服务探活 / 证书天数），每分钟原子写一次。**设备端只读不改**，沿用 `status-oled3` 已上线的契约（19 字段，本项目议定扩到 **22**：新增 `svc_select` / `svc_wb` / `svc_ma12`），见 [`../status-oled3/docs/adr/0012-json-field-contract-for-server-side-documents.md`](../status-oled3/docs/adr/0012-json-field-contract-for-server-side-documents.md)。`svc_*` 是冻结契约字段名，不随显示层改动；设备屏上不显示字段名或探针真实目标，只显示脱敏别名（站点A / 站点B / 网关 / 照片 / 健康 / 外联）。多台服务器各暴露同一份快照，设备按本地配置串行轮转拉取。
+服务器上由 cron 脚本采集的一组本机运行指标（CPU / 内存 / 负载 / 磁盘 / 网卡 / 服务探活 / 证书天数），每分钟原子写一次。**设备端只读不改**，沿用 `status-oled3` 已上线的契约（19 字段，本项目议定扩到 **22**：新增 `svc_select` / `svc_wb` / `svc_ma12`），见 [`../status-oled3/docs/adr/0012-json-field-contract-for-server-side-documents.md`](../status-oled3/docs/adr/0012-json-field-contract-for-server-side-documents.md)。`svc_*` 是冻结契约字段名，不随显示层改动；设备屏上不显示字段名或探针真实目标，只显示脱敏别名（站点A / 站点B / 网关 / 照片 / 健康 / 外联）。多台服务器各暴露同一份快照，设备按本地配置串行轮转拉取。`RLCD_SERVER_COUNT` 越界（<1 或 >4）时忽略并回退缺省 1 台，开机串口打一行 `[snap] server count out of range`。
 _Avoid_: 服务器状态、状态接口、健康接口
 
 **本机 vhost 探针 / 出站 TCP 探针**：服务探活的两种型式。**本机 vhost 探针**是服务器去请求自己的 `https://127.0.0.1/` 并用 `Host` 头钉住真实域名，判据是 HTTP 200——测的是「本机这套栈在不在服务」，不探公网、不校验证书；**出站 TCP 探针**是从服务器向外部地址建一次 TCP 连接（`<tcp-host>:<port>`），只要连上就算正常，测的是「本机出得去、对端在监听」。**两者的失败含义相反**：前者 ✗ 是本机栈没服务，后者 ✗ 是本机出不去 / 对端挂了 / 链路断了。
