@@ -119,12 +119,15 @@ bool isDirty(ScreenId id);
 // Each screen's draw happens in the draw* callback supplied by the caller,
 // so the "what does this screen show" knowledge lives outside this layer.
 //
-// UNUSED by main.cpp, which runs its own dispatch (renderScreen() in
-// src/main.cpp) because it has to draw the CONTENT and then flush, not just
-// flush. Kept for the same reason as showFocused(): removing a public symbol
-// is wider than this change. If it is ever called again, note that its gate
-// is online() while main.cpp's is showable() -- in the single-panel topology
-// that difference pushes a non-focused screen onto the shared panel.
+// UNUSED by main.cpp, which drives the three entry points
+// drawLogScreen() / drawRoleScreen() / drawStatsScreen() directly
+// (beginFrame -> draw* -> flush -> endFrame); there is no shared
+// render dispatcher in main.cpp. It has to draw the CONTENT and then
+// flush, not just flush. Kept for the same reason as showFocused():
+// removing a public symbol is wider than this change. If it is ever
+// called again, note that its gate is online() while main.cpp's is
+// showable() -- in the single-panel topology that difference pushes
+// a non-focused screen onto the shared panel.
 void update();
 
 // Text primitive: clear the whole framebuffer and move the cursor home.
