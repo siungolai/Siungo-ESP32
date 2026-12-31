@@ -770,13 +770,13 @@ void fillFakeData() {
   // 面板二在拿到第一份快照前是「还不知道」，不是「全是 0」也不是「全是叉」。
   // 所以这里只摆好六行的标签，状态统一 Unknown，known 位一个都不置。
   g_state.probeCount = 6;
-  // 前三个与最后一个标签来自 src/secrets.h（不入库），代码里只有占位符。
-  g_state.probes[0] = {RLCD_PROBE_WEB, PROBE_UNKNOWN};
-  g_state.probes[1] = {RLCD_PROBE_SELECT, PROBE_UNKNOWN};
-  g_state.probes[2] = {RLCD_PROBE_WB, PROBE_UNKNOWN};
-  g_state.probes[3] = {"api/photos", PROBE_UNKNOWN};
-  g_state.probes[4] = {"api/health", PROBE_UNKNOWN};
-  g_state.probes[5] = {RLCD_PROBE_MA12, PROBE_UNKNOWN};
+  // 右栏六行只显示脱敏别名（issue #48）：真实探针目标在 secrets.h，不上屏、不进日志。
+  g_state.probes[0] = {cfg::kLabelWeb, PROBE_UNKNOWN};
+  g_state.probes[1] = {cfg::kLabelSelect, PROBE_UNKNOWN};
+  g_state.probes[2] = {cfg::kLabelWb, PROBE_UNKNOWN};
+  g_state.probes[3] = {cfg::kLabelApi, PROBE_UNKNOWN};
+  g_state.probes[4] = {cfg::kLabelUpload, PROBE_UNKNOWN};
+  g_state.probes[5] = {cfg::kLabelMa12, PROBE_UNKNOWN};
   g_state.known = 0;
   g_state.serverHasData = false;
   g_state.serverStale = false;

@@ -277,4 +277,6 @@ bool fresh() {
   return ageMs() <= cfg::kSnapshotStaleMs;
 }
 
+bool hasMonitorKey() { return MONITOR_KEY[0] != '\0'; }
+
 }  // namespace snapshot

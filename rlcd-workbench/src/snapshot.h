@@ -74,6 +74,9 @@ uint32_t ageMs();
 bool stale();   // 有数据但超过 kSnapshotStaleMs 没更新
 bool fresh();   // 有数据且没过期
 
+// 只读查询：快照监控密钥是否已配置（关于页只显示「已配置 / 未配置」，不显示请求头名）。
+bool hasMonitorKey();
+
 // 强制下一次 tick 立刻拉（BOOT 短按会用到）
 void requestRefresh();
 

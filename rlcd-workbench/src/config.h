@@ -217,6 +217,9 @@ constexpr int64_t kTimeSanityEpoch = 1700000000;   // 2023-11-15，低于它说�
 #ifndef RLCD_DATA_HOST
 #define RLCD_DATA_HOST "example.com"
 #endif
+// 旧探针目标宏（issue #48 起不再作为屏上 label）：真实域名 / 第三方 host:port 只在
+// gitignored 的 secrets.h，屏上显示走下方 RLCD_LABEL_* 别名。这里保留 #ifndef 占位
+// 与本地 secrets.h 兼容，源码不再引用这些宏。
 #ifndef RLCD_PROBE_WEB
 #define RLCD_PROBE_WEB "www.example.com"
 #endif
@@ -230,9 +233,39 @@ constexpr int64_t kTimeSanityEpoch = 1700000000;   // 2023-11-15，低于它说�
 #define RLCD_PROBE_MA12 "your-tcp-host.example:0000"
 #endif
 
+// ---- 面板二右栏屏上别名（issue #48 去资料敏感化）----
+// 别名与真实探针目标解耦：屏上只显示别名；真实域名 / 第三方 host:port / 接口路径
+// 不上屏、不进串口日志。默认值集中在这里，本地 secrets.h 可用同名宏覆盖。
+#ifndef RLCD_LABEL_WEB
+#define RLCD_LABEL_WEB "站点A"
+#endif
+#ifndef RLCD_LABEL_SELECT
+#define RLCD_LABEL_SELECT "站点B"
+#endif
+#ifndef RLCD_LABEL_WB
+#define RLCD_LABEL_WB "网关"
+#endif
+#ifndef RLCD_LABEL_API
+#define RLCD_LABEL_API "照片"
+#endif
+#ifndef RLCD_LABEL_UPLOAD
+#define RLCD_LABEL_UPLOAD "健康"
+#endif
+#ifndef RLCD_LABEL_MA12
+#define RLCD_LABEL_MA12 "外联"
+#endif
+
 constexpr const char *kDataHost = RLCD_DATA_HOST;
+constexpr const char *kLabelWeb = RLCD_LABEL_WEB;
+constexpr const char *kLabelSelect = RLCD_LABEL_SELECT;
+constexpr const char *kLabelWb = RLCD_LABEL_WB;
+constexpr const char *kLabelApi = RLCD_LABEL_API;
+constexpr const char *kLabelUpload = RLCD_LABEL_UPLOAD;
+constexpr const char *kLabelMa12 = RLCD_LABEL_MA12;
 constexpr const char *kSnapshotPath = "/status/snapshot.json";
 constexpr const char *kMonitorKeyHeader = "X-Monitor-Key";
+// 已配置服务器台数：本单仍为单台（多服务器分页另单 #49）。关于页只显示台数，不显示主机名。
+constexpr int kServerCount = 1;
 
 constexpr uint32_t kSnapshotPollMs = 15000;   // 轮询间隔
 constexpr uint32_t kSnapshotStaleMs = 60000;  // 超过这么久没更新就算「停更」
