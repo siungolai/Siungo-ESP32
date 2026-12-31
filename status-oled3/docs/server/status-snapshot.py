@@ -47,6 +47,7 @@ is 1/0 for that reason.
 
 import argparse
 import calendar
+import concurrent.futures
 import json
 import os
 import shutil
@@ -89,6 +90,16 @@ FIELDS = [
 # Host header for every 127.0.0.1 probe. Must be a name the main vhost answers
 # to, or nginx routes the request to another server block (see probe()).
 PROBE_HOST = "www.siungo.top"
+
+# One unverified SSLContext for the whole process. Every probe asks "is the
+# stack serving", and a self-signed-looking local cert is not what is being
+# measured (docs/adr/0009 consequence 3). Built once at import instead of
+# once per call; the context is read-only after this point, so sharing it
+# across the collect() worker threads is safe. Each handshake and connection
+# still stays independent.
+_SSL_CTX = ssl.create_default_context()
+_SSL_CTX.check_hostname = False
+_SSL_CTX.verify_mode = ssl.CERT_NONE
 
 # The probes, as (field, url, host, expected_codes). The host is per-row now,
 # not one global constant: select.siungo.top is a different vhost and pinning
@@ -277,9 +288,7 @@ def probe(url, host=PROBE_HOST, timeout=5):
     one vhost on this box, one global PROBE_HOST meant every probe silently
     measured www.siungo.top no matter which name was in the URL.
     """
-    ctx = ssl.create_default_context()
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
+    ctx = _SSL_CTX
     req = urllib.request.Request(url, headers={"Host": host})
     try:
         with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
@@ -331,9 +340,7 @@ def cert_days_left():
     the expiry boundary where the number actually matters.
     """
     try:
-        ctx = ssl.create_default_context()
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
+        ctx = _SSL_CTX
         with socket.create_connection(("127.0.0.1", 443), timeout=10) as raw:
             with ctx.wrap_socket(raw, server_hostname="www.siungo.top") as tls:
                 der = tls.getpeercert(binary_form=True)
@@ -455,23 +462,39 @@ def collect():
         failures.append("net:%s" % (iface or "no-route"))
 
     # Service liveness: each probe answers "is the whole stack serving", not
-    # just "is the Go process alive".
-    for key, url, host, expect in HTTP_PROBES:
-        code = probe(url, host)
-        snap[key] = 1 if code in expect else 0
-        if code not in expect:
-            failures.append("%s=%s" % (key, code))
+    # just "is the Go process alive". The HTTP probes, the outbound TCP probe
+    # and the cert read run in one thread pool; results are folded back in the
+    # original order below, so snap keys, failure wording and failures order
+    # stay byte-for-byte identical to the serial version.
+    with concurrent.futures.ThreadPoolExecutor(
+            max_workers=len(HTTP_PROBES) + len(TCP_PROBES) + 1) as pool:
+        http_futures = [
+            pool.submit(probe, url, host)
+            for key, url, host, expect in HTTP_PROBES
+        ]
+        tcp_futures = [
+            pool.submit(probe_tcp, host, port)
+            for key, host, port in TCP_PROBES
+        ]
+        cert_future = pool.submit(cert_days_left)
 
-    for key, host, port in TCP_PROBES:
-        snap[key] = probe_tcp(host, port)
-        if snap[key] != 1:
-            failures.append("%s=unreachable(%s:%d)" % (key, host, port))
+        for (key, url, host, expect), fut in zip(HTTP_PROBES, http_futures):
+            code = fut.result()
+            snap[key] = 1 if code in expect else 0
+            if code not in expect:
+                failures.append("%s=%s" % (key, code))
+
+        for (key, host, port), fut in zip(TCP_PROBES, tcp_futures):
+            tcp = fut.result()
+            snap[key] = tcp
+            if tcp != 1:
+                failures.append("%s=unreachable(%s:%d)" % (key, host, port))
+
+        snap["cert_days"] = cert_future.result()
     if not TCP_PROBES:
         # 没配出站目标：字段仍然要有，值是 null。缺字段会让 status-check 报契约违规，
         # 而「本机没配这条探针」不是契约坏了。
         snap["svc_ma12"] = None
-
-    snap["cert_days"] = cert_days_left()
     snap["generated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     return snap, failures
 
