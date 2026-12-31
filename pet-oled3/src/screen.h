@@ -91,10 +91,20 @@ void rescan();
 // Whether the given screen is online (probed + acked at least once).
 bool online(ScreenId id);
 
+// Begin one frame: select the channel for this screen so the drawing
+// primitives below write the framebuffer without re-selecting. Returns false
+// for an invalid or offline screen; pair every beginFrame() with endFrame().
+bool beginFrame(ScreenId id);
+
+// Release the channel selected by beginFrame(), if held. Idempotent; flush()
+// already releases a held frame, so calling this after flush() is a no-op.
+void endFrame(ScreenId id);
+
 // Flush this screen's framebuffer out.
 // Offline -> returns immediately without touching the bus (HARDWARE.md
 // section 6.2: must not block on an absent screen).
-// Online -> selects the channel, pushes the buffer, marks it clean.
+// Online -> pushes the buffer; releases the channel if the frame held it,
+// otherwise selects/releases the channel itself. Marks it clean.
 void flush(ScreenId id);
 
 // Mark this screen dirty so the next update() redraws it.
@@ -141,8 +151,8 @@ void drawTitleBar(ScreenId id, const char* title, bool focused);
 //
 // This is the ONE way to put non-text pixels on a panel, and it exists
 // because the pet's face is not text. It deliberately does not hand out the
-// framebuffer: the bitmap is copied in through the same online gate and the
-// same select/deselect discipline as every other primitive, so the
+// framebuffer: the bitmap goes through the same online gate and the same
+// framebuffer-only discipline as every other primitive, so the
 // "one channel selected at a time" rule cannot be bypassed by drawing.
 void drawBitmap(ScreenId id, uint8_t x, uint8_t y, const uint8_t* cols,
                 uint8_t n, uint8_t rowsHeight);
