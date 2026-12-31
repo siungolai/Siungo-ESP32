@@ -717,10 +717,17 @@ void loop() {
     // 同上面的理由：scanBus() 会把 lastRescan 推到扫描结束后，
     // 这里的 now 已经过期，必须重新采样才不会回绕。
     lastScanAgeSec = (millis() - lastRescan) / 1000UL;
+    // 掉线分支同样先让出一次 CPU（delay 在 Arduino-ESP32 下走 vTaskDelay，
+    // 约 1 个 tick）；否则 loopTask 紧循环会把 core 1 吃满，空闲任务饥饿。
+    delay(1);
     return;
   }
 
   if (now - lastRefresh < config::REFRESH_MS) {
+    // 非阻塞：到点才干活。先让出一次 CPU（delay 在 Arduino-ESP32 下走
+    // vTaskDelay，约 1 个 tick）；否则 loopTask 紧循环会把 core 1 吃满，
+    // 空闲任务拿不到时间片。
+    delay(1);
     return;
   }
   lastRefresh += config::REFRESH_MS;
@@ -778,4 +785,8 @@ void loop() {
                   static_cast<unsigned long>(rtcResetCount),
                   static_cast<unsigned>(keyCount), page + 1);
   }
+
+  // 每轮主循环结束前再让出一次 CPU（约 1 ms tick），给空闲任务 / 其它任务
+  // 留时间片；节拍仍由上面的 lastRefresh += config::REFRESH_MS 累加驱动。
+  delay(1);
 }
