@@ -65,19 +65,21 @@ struct Data {
 };
 
 void begin();
-void tick();  // 非阻塞：到点才发一次请求
+void tick();  // 非阻塞：到点才发一次请求；每 tick 最多拉一台，到期服务器轮转
 
-const Data &data();
+// 已配置服务器台数（1..kMaxServers）。
+int count();
+const Data &data(int i);
 
 // 距上次成功多少毫秒；从没成功过返回 UINT32_MAX
-uint32_t ageMs();
-bool stale();   // 有数据但超过 kSnapshotStaleMs 没更新
-bool fresh();   // 有数据且没过期
+uint32_t ageMs(int i);
+bool stale(int i);   // 有数据但超过 kSnapshotStaleMs 没更新
+bool fresh(int i);   // 有数据且没过期
 
-// 只读查询：快照监控密钥是否已配置（关于页只显示「已配置 / 未配置」，不显示请求头名）。
-bool hasMonitorKey();
+// 只读查询：第 i 台快照监控密钥是否已配置（关于页只显示「已配置 / 未配置」，不显示请求头名）。
+bool hasMonitorKey(int i);
 
-// 强制下一次 tick 立刻拉（BOOT 短按会用到）
+// 强制下一次 tick 立刻拉（全部服务器；BOOT 短按会用到）
 void requestRefresh();
 
 // 基础轮询间隔（v0.2.0，docs/adr/0026 §5）。白天是 kSnapshotPollMs（15 s），

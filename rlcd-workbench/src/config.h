@@ -264,11 +264,41 @@ constexpr const char *kLabelUpload = RLCD_LABEL_UPLOAD;
 constexpr const char *kLabelMa12 = RLCD_LABEL_MA12;
 constexpr const char *kSnapshotPath = "/status/snapshot.json";
 constexpr const char *kMonitorKeyHeader = "X-Monitor-Key";
-// 已配置服务器台数：本单仍为单台（多服务器分页另单 #49）。关于页只显示台数，不显示主机名。
-constexpr int kServerCount = 1;
 
-constexpr uint32_t kSnapshotPollMs = 15000;   // 轮询间隔
-constexpr uint32_t kSnapshotStaleMs = 60000;  // 超过这么久没更新就算「停更」
+// ---- 多服务器（issue #49，左栏按台分页）----
+// 最多 kMaxServers 台；RLCD_SERVER_COUNT 未定义 = 1。真实 host/key 只在 gitignored
+// secrets.h，这里只留占位与缺省别名。server 0 未单独配 host 时回退 RLCD_DATA_HOST。
+constexpr int kMaxServers = 4;
+#ifndef RLCD_SERVER_COUNT
+#define RLCD_SERVER_COUNT 1
+#endif
+constexpr int kServerCountRaw = RLCD_SERVER_COUNT;
+// 超上限（<1 或 >4）时按 4 截断；snapshot::begin() 会在开机串口打一行 out-of-range，不静默。
+constexpr int kServerCount =
+    (kServerCountRaw >= 1 && kServerCountRaw <= kMaxServers) ? kServerCountRaw : kMaxServers;
+constexpr bool kServerCountOutOfRange = (kServerCountRaw < 1 || kServerCountRaw > kMaxServers);
+
+// 服务器屏上别名（缺省 主机A/B/C/D；本地 secrets.h 可用 RLCD_SERVER_i_ALIAS 覆盖）。
+#ifndef RLCD_SERVER_0_ALIAS
+#define RLCD_SERVER_0_ALIAS "主机A"
+#endif
+#ifndef RLCD_SERVER_1_ALIAS
+#define RLCD_SERVER_1_ALIAS "主机B"
+#endif
+#ifndef RLCD_SERVER_2_ALIAS
+#define RLCD_SERVER_2_ALIAS "主机C"
+#endif
+#ifndef RLCD_SERVER_3_ALIAS
+#define RLCD_SERVER_3_ALIAS "主机D"
+#endif
+constexpr const char *kServerAlias[kMaxServers] = {
+    RLCD_SERVER_0_ALIAS, RLCD_SERVER_1_ALIAS, RLCD_SERVER_2_ALIAS, RLCD_SERVER_3_ALIAS};
+
+constexpr uint32_t kSnapshotPollMs = 15000;   // 单台基线轮询间隔
+// 停更阈值按台数自适应：max(60000, 15000×N×2)。N=1/2 → 60 s，N=3 → 90 s，N=4 → 120 s。
+// 多台轮转时单台实际周期约 15 s×N，阈值随 N 放宽，避免被误判停更。
+constexpr uint32_t kSnapshotStaleMs =
+    (30000u * (uint32_t)kServerCount >= 60000u) ? 30000u * (uint32_t)kServerCount : 60000u;
 // 失败退避：15 -> 30 -> 60 -> 120 s 封顶。服务器挂了的时候不该每 15 秒去敲
 // 一次门 —— 既费电，又把日志刷成一片「fail」。
 constexpr uint32_t kSnapshotBackoffMaxMs = 120000;

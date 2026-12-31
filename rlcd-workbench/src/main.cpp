@@ -447,103 +447,106 @@ bool syncWifiToState() {
 // 变了的判定不能拿指针比，也不能每次都置脏 —— 面板二从 LPM 醒来重画一帧要
 // 先切 HPM 再等 100 ms，为了一个没变的数字付这个代价不值。
 bool syncServerToState() {
-  const snapshot::Data &d = snapshot::data();
   bool changed = false;
 
-  // 新鲜度先算：只有**停更**时龄期才会画到屏上（页尾「离线 42 s」）。
-  // 新鲜的时候必须把它钉成 0 —— 否则 ageSec 每秒 +1，这个函数就会每秒
-  // 返回 true，面板二每秒从 LPM 醒一次（每次先切 HPM 再等 100 ms），
-  // 省电等于完全没做。停更后按 5 秒一档，同理不为它付 1 Hz 的代价。
-  const bool hasData = d.valid;
-  const bool staleNow = snapshot::stale();
-  // 页尾只在「停更」或「断网」时才把龄期显示出来，所以也只在那个时候让它跳动。
-  // 断网要单独算：WiFi 刚掉时数据可能还没到 60 s 的停更阈值，那时候屏上仍然
-  // 应该立刻出现「离线」，而不是等龄期爬过 60 秒才提示。
-  const bool showAge = hasData && (staleNow || g_state.wifi != WIFI_ON);
-  const uint32_t ageSec = showAge ? (snapshot::ageMs() / 5000u) * 5u : 0;
-  if (g_state.serverHasData != hasData || g_state.serverStale != staleNow ||
-      g_state.serverAgeSec != ageSec) {
-    g_state.serverHasData = hasData;
-    g_state.serverStale = staleNow;
-    g_state.serverAgeSec = ageSec;
-    changed = true;
+  for (int i = 0; i < g_state.serverCount; ++i) {
+    const snapshot::Data &d = snapshot::data(i);
+    AppState::ServerState &sv = g_state.servers[i];
 
-    // 把页尾那句话原样打进串口。A2 的「断网/停更时页尾出现龄期」是视觉断言，
-    // 没有这行日志就只能靠肉眼看屏 —— 而肉眼看屏没法进自动化、也没法回放。
-    // 日志一律 ASCII（仓库约定），所以这里打的是与屏上一一对应的标签，
-    // 不是屏上那句中文原文。原因不只是风格：Serial 用 setTxTimeoutMs(0)
-    // 之后缓冲区满会**丢字节**，而一个丢字节的 UTF-8 汉字会变成乱码，
-    // 读日志的人会以为设备在输出垃圾。ASCII 丢一个字节顶多糊一个字符。
-    const char *tag = !g_state.serverHasData ? "no-data"
-                      : (g_state.wifi != WIFI_ON) ? "offline"
-                      : g_state.serverStale      ? "stale"
-                                                 : "ok";
-    static char lastTag[16] = {};
-    if (strcmp(tag, lastTag) != 0) {
-      logLine("[ui] footer srv: %s", tag);
-      snprintf(lastTag, sizeof(lastTag), "%s", tag);
-    }
-  }
+    // 新鲜度先算：只有**停更**时龄期才会画到屏上（页尾「离线 42 s」）。
+    // 新鲜的时候必须把它钉成 0 —— 否则 ageSec 每秒 +1，这个函数就会每秒
+    // 返回 true，面板二每秒从 LPM 醒一次（每次先切 HPM 再等 100 ms），
+    // 省电等于完全没做。停更后按 5 秒一档，同理不为它付 1 Hz 的代价。
+    const bool hasData = d.valid;
+    const bool staleNow = snapshot::stale(i);
+    // 页尾只在「停更」或「断网」时才把龄期显示出来，所以也只在那个时候让它跳动。
+    // 断网要单独算：WiFi 刚掉时数据可能还没到停更阈值，那时候屏上仍然
+    // 应该立刻出现「离线」，而不是等龄期爬过阈值才提示。
+    const bool showAge = hasData && (staleNow || g_state.wifi != WIFI_ON);
+    const uint32_t ageSec = showAge ? (snapshot::ageMs(i) / 5000u) * 5u : 0;
+    if (sv.hasData != hasData || sv.stale != staleNow || sv.ageSec != ageSec) {
+      sv.hasData = hasData;
+      sv.stale = staleNow;
+      sv.ageSec = ageSec;
+      changed = true;
 
-  if (!hasData) {
-    return changed;
-  }
+      // 把页尾那句话原样打进串口。A2 的「断网/停更时页尾出现龄期」是视觉断言，
+      // 没有这行日志就只能靠肉眼看屏 —— 而肉眼看屏没法进自动化、也没法回放。
+      // 日志一律 ASCII（仓库约定），所以这里打的是与屏上一一对应的标签，
+      // 不是屏上那句中文原文。原因不只是风格：Serial 用 setTxTimeoutMs(0)
+      // 之后缓冲区满会**丢字节**，而一个丢字节的 UTF-8 汉字会变成乱码，
+      // 读日志的人会以为设备在输出垃圾。ASCII 丢一个字节顶多糊一个字符。
+      const char *tag = !sv.hasData ? "no-data"
+                        : (g_state.wifi != WIFI_ON) ? "offline"
+                        : sv.stale                  ? "stale"
+                                                   : "ok";
+      static char lastTag[cfg::kMaxServers][16] = {};
+      if (strcmp(tag, lastTag[i]) != 0) {
+        logLine("[ui] footer srv=%d: %s", i, tag);
+        snprintf(lastTag[i], sizeof(lastTag[i]), "%s", tag);
+      }
+    }
 
-  uint8_t mask = 0;
-  if (d.hasCpu) {
-    mask |= AppState::KN_CPU;
-    if (g_state.cpuPct != d.cpuPct) {
-      g_state.cpuPct = d.cpuPct;
-      changed = true;
+    if (!hasData) {
+      continue;
     }
-  }
-  if (d.hasMem) {
-    mask |= AppState::KN_MEM;
-    if (g_state.memPct != d.memPct || strcmp(g_state.memDetail, d.memDetail) != 0) {
-      g_state.memPct = d.memPct;
-      snprintf(g_state.memDetail, sizeof(g_state.memDetail), "%s", d.memDetail);
-      changed = true;
-    }
-  }
-  if (d.hasDisk) {
-    mask |= AppState::KN_DISK;
-    if (g_state.diskPct != d.diskPct || strcmp(g_state.diskDetail, d.diskDetail) != 0) {
-      g_state.diskPct = d.diskPct;
-      snprintf(g_state.diskDetail, sizeof(g_state.diskDetail), "%s", d.diskDetail);
-      changed = true;
-    }
-  }
-  if (d.hasLoad) {
-    mask |= AppState::KN_LOAD;
-    if (g_state.load1 != d.load1) {
-      g_state.load1 = d.load1;
-      changed = true;
-    }
-  }
-  if (d.hasCert) {
-    mask |= AppState::KN_CERT;
-    if (g_state.certDays != d.certDays) {
-      g_state.certDays = d.certDays;
-      changed = true;
-    }
-  }
-  if (g_state.known != mask) {
-    g_state.known = mask;
-    changed = true;
-  }
 
-  const snapshot::Probe probes[6] = {d.svcWeb,  d.svcSelect, d.svcWb,
-                                    d.svcApi,  d.svcUpload, d.svcMa12};
-  for (int i = 0; i < 6; ++i) {
-    ProbeState want = PROBE_UNKNOWN;
-    if (probes[i] == snapshot::Probe::Ok) {
-      want = PROBE_OK;
-    } else if (probes[i] == snapshot::Probe::Fail) {
-      want = PROBE_FAIL;
+    uint8_t mask = 0;
+    if (d.hasCpu) {
+      mask |= AppState::KN_CPU;
+      if (sv.cpuPct != d.cpuPct) {
+        sv.cpuPct = d.cpuPct;
+        changed = true;
+      }
     }
-    if (g_state.probes[i].state != want) {
-      g_state.probes[i].state = want;
+    if (d.hasMem) {
+      mask |= AppState::KN_MEM;
+      if (sv.memPct != d.memPct || strcmp(sv.memDetail, d.memDetail) != 0) {
+        sv.memPct = d.memPct;
+        snprintf(sv.memDetail, sizeof(sv.memDetail), "%s", d.memDetail);
+        changed = true;
+      }
+    }
+    if (d.hasDisk) {
+      mask |= AppState::KN_DISK;
+      if (sv.diskPct != d.diskPct || strcmp(sv.diskDetail, d.diskDetail) != 0) {
+        sv.diskPct = d.diskPct;
+        snprintf(sv.diskDetail, sizeof(sv.diskDetail), "%s", d.diskDetail);
+        changed = true;
+      }
+    }
+    if (d.hasLoad) {
+      mask |= AppState::KN_LOAD;
+      if (sv.load1 != d.load1) {
+        sv.load1 = d.load1;
+        changed = true;
+      }
+    }
+    if (d.hasCert) {
+      mask |= AppState::KN_CERT;
+      if (sv.certDays != d.certDays) {
+        sv.certDays = d.certDays;
+        changed = true;
+      }
+    }
+    if (sv.known != mask) {
+      sv.known = mask;
       changed = true;
+    }
+
+    const snapshot::Probe probes[6] = {d.svcWeb,  d.svcSelect, d.svcWb,
+                                      d.svcApi,  d.svcUpload, d.svcMa12};
+    for (int j = 0; j < 6; ++j) {
+      ProbeState want = PROBE_UNKNOWN;
+      if (probes[j] == snapshot::Probe::Ok) {
+        want = PROBE_OK;
+      } else if (probes[j] == snapshot::Probe::Fail) {
+        want = PROBE_FAIL;
+      }
+      if (sv.probes[j].state != want) {
+        sv.probes[j].state = want;
+        changed = true;
+      }
     }
   }
 
@@ -769,18 +772,24 @@ void fillFakeData() {
 
   // 面板二在拿到第一份快照前是「还不知道」，不是「全是 0」也不是「全是叉」。
   // 所以这里只摆好六行的标签，状态统一 Unknown，known 位一个都不置。
-  g_state.probeCount = 6;
-  // 右栏六行只显示脱敏别名（issue #48）：真实探针目标在 secrets.h，不上屏、不进日志。
-  g_state.probes[0] = {cfg::kLabelWeb, PROBE_UNKNOWN};
-  g_state.probes[1] = {cfg::kLabelSelect, PROBE_UNKNOWN};
-  g_state.probes[2] = {cfg::kLabelWb, PROBE_UNKNOWN};
-  g_state.probes[3] = {cfg::kLabelApi, PROBE_UNKNOWN};
-  g_state.probes[4] = {cfg::kLabelUpload, PROBE_UNKNOWN};
-  g_state.probes[5] = {cfg::kLabelMa12, PROBE_UNKNOWN};
-  g_state.known = 0;
-  g_state.serverHasData = false;
-  g_state.serverStale = false;
-  g_state.serverAgeSec = 0;
+  g_state.serverCount = cfg::kServerCount;
+  g_state.serverPage = 0;
+  for (int i = 0; i < g_state.serverCount; ++i) {
+    AppState::ServerState &sv = g_state.servers[i];
+    sv.alias = cfg::kServerAlias[i];
+    sv.probeCount = 6;
+    // 右栏六行只显示脱敏别名（issue #48）：真实探针目标在 secrets.h，不上屏、不进日志。
+    sv.probes[0] = {cfg::kLabelWeb, PROBE_UNKNOWN};
+    sv.probes[1] = {cfg::kLabelSelect, PROBE_UNKNOWN};
+    sv.probes[2] = {cfg::kLabelWb, PROBE_UNKNOWN};
+    sv.probes[3] = {cfg::kLabelApi, PROBE_UNKNOWN};
+    sv.probes[4] = {cfg::kLabelUpload, PROBE_UNKNOWN};
+    sv.probes[5] = {cfg::kLabelMa12, PROBE_UNKNOWN};
+    sv.known = 0;
+    sv.hasData = false;
+    sv.stale = false;
+    sv.ageSec = 0;
+  }
 }
 
 // 需要省电时先切 HPM 再写，写完按空闲计时切回 LPM。
@@ -859,6 +868,7 @@ void goHome() {
   g_state.about = false;
   g_state.aboutSettings = false;
   g_state.panel = 0;
+  g_state.serverPage = 0;
   logLine("[key] go home (panel=0, about closed)");
   g_dirty = true;
 }
@@ -876,9 +886,20 @@ void handleKey(Gesture gs) {
         g_state.about = false;
         g_state.aboutSettings = false;
         logLine("[key] close about");
+      } else if (g_state.panel == 0) {
+        // 本地 → 服务器第 1 台；进服务器总是从第 1 台开始。
+        g_state.panel = 1;
+        g_state.serverPage = 0;
+        logLine("[key] panel -> 1 srv=%d", g_state.serverPage);
+      } else if (g_state.serverPage < g_state.serverCount - 1) {
+        // 服务器页内翻页：主机A(1/N) → … → 主机N(N/N)。
+        ++g_state.serverPage;
+        logLine("[key] server page -> %d/%d", g_state.serverPage + 1, g_state.serverCount);
       } else {
-        g_state.panel = (g_state.panel + 1) % 2;
-        logLine("[key] panel -> %d", g_state.panel);
+        // 最后一台 → 回到本地。
+        g_state.panel = 0;
+        g_state.serverPage = 0;
+        logLine("[key] panel -> 0");
       }
       break;
     case Gesture::Long:
@@ -1555,7 +1576,15 @@ void loop() {
     // 后者在 v0.1.3 是「本期不做」的 TODO（pet.h:52-53），新契约直接把数发下来了。
     psig.todoTrouble = g_state.todoHasData && (g_state.todoStale || g_state.todoBad);
     psig.todoOverdue = g_state.todoHasData ? g_state.todoOverdue : 0;
-    psig.serverDown = g_state.serverStale;
+    // 任一台 stale 即置位（issue #49 多服务器）：鹅的「服务器异常」含义保留。
+    bool serverDownNow = false;
+    for (int i = 0; i < g_state.serverCount; ++i) {
+      if (g_state.servers[i].stale) {
+        serverDownNow = true;
+        break;
+      }
+    }
+    psig.serverDown = serverDownNow;
     // v0.2.3：档位判定收进 updatePowerTier()（迟滞 + 4.05 V 上限），这里只读结果。
     // 旧写法是 (g_packV > 0.5f && g_packV < 3.9f)，只有下限、没有上限，见 ADR-0007。
     psig.lowPower = g_eco;
@@ -1686,7 +1715,7 @@ void loop() {
     if (g_heapMin == 0 || heap < g_heapMin) {
       g_heapMin = heap;
     }
-    const snapshot::Data &sd = snapshot::data();
+    const snapshot::Data &sd = snapshot::data(0);
     const todo::Data &td = todo::data();
     logLine("[hb] up=%lus heap=%luB min=%luB rssi=%d srvPoll=%lu todoPoll=%lu lpm=%d eco=%d snap=%lu",
             (unsigned long)(millis() / 1000), (unsigned long)heap,
