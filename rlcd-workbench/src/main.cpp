@@ -37,6 +37,18 @@ namespace {
 RlcdDisplay g_lcd(cfg::kLcdSck, cfg::kLcdMosi, cfg::kLcdDc, cfg::kLcdCs, cfg::kLcdRst);
 AppState g_state;
 
+// 相对到期换算缓存（issue #25）：见 syncTodoToState() 内的说明。这里只放缓存值与
+// 签名快照；长度对齐 TodoItem.due(16) / todo::kTodayCap / todo::kDueCap。
+char g_todoRelCache[cfg::kTodoSlots][16] = {};
+int g_todoCachedBadRows = -1;  // -1 = 还没有缓存过，首跑强制全量重算
+bool g_todoCachedValid = false;
+uint32_t g_todoCachedPollCount = 0;
+uint32_t g_todoCachedFetchedMs = 0;
+int g_todoCachedBadRowsBase = -1;
+char g_todoCachedToday[todo::kTodayCap] = {};
+int g_todoCachedYear = -1, g_todoCachedMonth = -1, g_todoCachedDay = -1;
+char g_todoCachedDue[cfg::kTodoSlots][todo::kDueCap] = {};
+
 // 对比度档位现在由 settings 注册表持有（v0.1.1，docs/adr/0017），
 // 这里只留热键 toast 的截止时间。
 uint32_t g_contrastHintUntil = 0;
@@ -568,8 +580,9 @@ void runThermalProbe() {
 // 把 todo::Data 投影到 AppState。返回 true 表示真有东西变了，需要重画。
 //
 // 相对到期串（「逾期6天」/「明天」/「11-05」）在这里换算，因为它依赖当前时间，
-// 而 todo 模块只负责取数、不知道屏幕上的钟走到哪儿。换算结果的比较用
-// strcmp：每分钟最多变一次，不会把面板一从 LPM 里一秒一拽。
+// 而 todo 模块只负责取数、不知道屏幕上的钟走到哪儿。换算结果按输入签名缓存
+// （issue #25）：数据/日期不变时复用上一轮结果，变了才重算；缓存结果与旧值
+// 之间的比较用 strcmp：每分钟最多变一次，不会把面板一从 LPM 里一秒一拽。
 bool syncTodoToState() {
   const todo::Data &d = todo::data();
   bool changed = false;
@@ -595,20 +608,62 @@ bool syncTodoToState() {
   // 并把这一行计进 todoBad —— A3 要求「只跳过这一条、其余五条照常」。
   // 「今天」优先用服务端下发的 today：设备时钟被时区、SNTP 抖动带偏时，
   // 用它算出来的天数才是用户看到的那个「今天」（v0.1.4 流程文档铁律二）。
-  int badRows = d.badRows;
-  for (int i = 0; i < cfg::kTodoSlots; ++i) {
-    char rel[16] = {};
-    if (d.due[i][0] != '\0') {
-      if (!todo::relativeDue(d.due[i], d.today, g_state.year, g_state.month, g_state.day, rel,
-                             sizeof(rel))) {
-        ++badRows;
-        rel[0] = '\0';
+  //
+  // 相对到期换算缓存（issue #25）：稳态 loop 按 5 ms 节拍（≈200 Hz）每轮都进本
+  // 函数，旧代码对 6 槽逐个跑 relativeDue()（每槽 2 次 sscanf + 2 次
+  // daysFromCivil + 1 次 snprintf），待办数据与日期不变时这些重算全部是白做。
+  // 缓存状态在匿名命名空间：签名 = 数据版本（valid/pollCount/fetchedMs/badRows）、
+  // 服务端 today、本机年月日、各槽 due[] 原文；签名未变直接复用上一轮的 rel[]
+  // 与坏行计数，签名变化才重算。badRows 与 strcmp 置脏语义不变。
+  bool sigChanged = d.valid != g_todoCachedValid || d.pollCount != g_todoCachedPollCount ||
+                    d.fetchedMs != g_todoCachedFetchedMs || d.badRows != g_todoCachedBadRowsBase ||
+                    strcmp(d.today, g_todoCachedToday) != 0 || g_state.year != g_todoCachedYear ||
+                    g_state.month != g_todoCachedMonth || g_state.day != g_todoCachedDay;
+  if (!sigChanged) {
+    for (int i = 0; i < cfg::kTodoSlots; ++i) {
+      if (strcmp(d.due[i], g_todoCachedDue[i]) != 0) {
+        sigChanged = true;
+        break;
       }
     }
+  }
+
+  if (sigChanged) {
+    g_todoCachedValid = d.valid;
+    g_todoCachedPollCount = d.pollCount;
+    g_todoCachedFetchedMs = d.fetchedMs;
+    g_todoCachedBadRowsBase = d.badRows;
+    snprintf(g_todoCachedToday, sizeof(g_todoCachedToday), "%s", d.today);
+    g_todoCachedYear = g_state.year;
+    g_todoCachedMonth = g_state.month;
+    g_todoCachedDay = g_state.day;
+    int recomputedBadRows = d.badRows;
+    for (int i = 0; i < cfg::kTodoSlots; ++i) {
+      snprintf(g_todoCachedDue[i], sizeof(g_todoCachedDue[i]), "%s", d.due[i]);
+      g_todoRelCache[i][0] = '\0';
+      if (d.due[i][0] != '\0') {
+        char rel[16] = {};
+        if (!todo::relativeDue(d.due[i], d.today, g_state.year, g_state.month, g_state.day,
+                               rel, sizeof(rel))) {
+          ++recomputedBadRows;
+        } else {
+          snprintf(g_todoRelCache[i], sizeof(g_todoRelCache[i]), "%s", rel);
+        }
+      }
+    }
+    g_todoCachedBadRows = recomputedBadRows;
+  }
+
+  int badRows = g_todoCachedBadRows;
+  for (int i = 0; i < cfg::kTodoSlots; ++i) {
     if (strcmp(g_state.todos[i].text, d.text[i]) != 0 ||
-        strcmp(g_state.todos[i].due, rel) != 0) {
+        strcmp(g_state.todos[i].due, g_todoRelCache[i]) != 0) {
       snprintf(g_state.todos[i].text, sizeof(g_state.todos[i].text), "%s", d.text[i]);
-      snprintf(g_state.todos[i].due, sizeof(g_state.todos[i].due), "%s", rel);
+      // 到期串用定长 memcpy：缓存是二维字符数组，GCC 对子下标数组做 %s / strncpy
+      // 长度推断会误报截断警告（与 d.text[i] 这类结构成员不同）；memcpy 不做字符串
+      // 长度分析，拷贝长度留 1 字节余量，末尾强制补 NUL。
+      memcpy(g_state.todos[i].due, g_todoRelCache[i], sizeof(g_state.todos[i].due) - 1);
+      g_state.todos[i].due[sizeof(g_state.todos[i].due) - 1] = '\0';
       changed = true;
     }
   }
