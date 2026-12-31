@@ -67,7 +67,7 @@ struct Data {
 void begin();
 void tick();  // 非阻塞：到点才发一次请求；每 tick 最多拉一台，到期服务器轮转
 
-// 已配置服务器台数（1..kMaxServers）。
+// 已配置服务器台数（1..kMaxServers）；RLCD_SERVER_COUNT 越界（<1 或 >4）时回退缺省 1。
 int count();
 const Data &data(int i);
 
