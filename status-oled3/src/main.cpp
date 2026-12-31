@@ -847,4 +847,8 @@ void loop() {
     g_last_netlog_ms = now;
     health::printStatus();
   }
+
+  // 每轮主循环结束前让出一次 CPU（delay 在 Arduino-ESP32 下走 vTaskDelay，
+  // 约 1 个 tick）；否则 loopTask 紧循环会把 core 1 吃满，空闲任务饥饿。
+  delay(1);
 }
