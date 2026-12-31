@@ -8,6 +8,7 @@
 #   - status-oled3/tools/jsonfield-selftest.py
 #   - status-oled3/tools/screen-mux-frame-selftest.py
 #   - status-oled3/tools/status-check-size-selftest.py
+#   - pet-oled3/tools/screen-mux-frame-selftest.py
 #   - status-oled/tools/check_layout.py
 #   - status-oled/tools/test-hooks.sh（sh 运行，18 个用例）
 #   - clock-oled/tools/check-font-coverage.py
@@ -55,6 +56,7 @@ run_py status-oled3/tools/check-row-overlap-selftest.py
 run_py status-oled3/tools/jsonfield-selftest.py
 run_py status-oled3/tools/screen-mux-frame-selftest.py
 run_py status-oled3/tools/status-check-size-selftest.py
+run_py pet-oled3/tools/screen-mux-frame-selftest.py
 run_py status-oled/tools/check_layout.py
 run_py clock-oled/tools/check-font-coverage.py
 

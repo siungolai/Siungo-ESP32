@@ -151,6 +151,9 @@ void drawLogScreen() {
   if (!screen::showable(screen::SCREEN_LOG)) {
     return;
   }
+  // One frame owns the mux: beginFrame selects the channel once, the draw*
+  // calls only write the framebuffer, flush pushes it, endFrame releases.
+  screen::beginFrame(screen::SCREEN_LOG);
   screen::drawTitleBar(screen::SCREEN_LOG, "LOG", false);
   for (uint8_t i = 0; i < g_log_count; ++i) {
     // The oldest of the g_log_count lines sits (head - count) slots back.
@@ -159,6 +162,7 @@ void drawLogScreen() {
     screen::printLine(screen::SCREEN_LOG, static_cast<uint8_t>(i + 1), g_log[idx]);
   }
   screen::flush(screen::SCREEN_LOG);
+  screen::endFrame(screen::SCREEN_LOG);
 }
 
 // Append one line to the log ring and repaint the log screen.
@@ -194,6 +198,9 @@ void drawRoleScreen() {
   if (!screen::showable(screen::SCREEN_ROLE)) {
     return;
   }
+  // One frame owns the mux: beginFrame selects the channel once, the draw*
+  // calls only write the framebuffer, flush pushes it, endFrame releases.
+  screen::beginFrame(screen::SCREEN_ROLE);
   screen::drawTitleBar(screen::SCREEN_ROLE, "PET", false);
 
   char buf[32];
@@ -214,6 +221,7 @@ void drawRoleScreen() {
   screen::drawBitmap(screen::SCREEN_ROLE, kFaceX, kFaceY, &kFace[0][0], 16, 16);
 
   screen::flush(screen::SCREEN_ROLE);
+  screen::endFrame(screen::SCREEN_ROLE);
 }
 
 // Stats screen: the three numbers at their M0 initial values, plus the tick
@@ -225,6 +233,9 @@ void drawStatsScreen() {
   if (!screen::showable(screen::SCREEN_STATS)) {
     return;
   }
+  // One frame owns the mux: beginFrame selects the channel once, the draw*
+  // calls only write the framebuffer, flush pushes it, endFrame releases.
+  screen::beginFrame(screen::SCREEN_STATS);
   screen::drawTitleBar(screen::SCREEN_STATS, "STATS", false);
 
   // Initial values from docs/策划案.md section 4.6 (M3 makes them live).
@@ -246,6 +257,7 @@ void drawStatsScreen() {
   screen::printLine(screen::SCREEN_STATS, 7, "M0 static");
 
   screen::flush(screen::SCREEN_STATS);
+  screen::endFrame(screen::SCREEN_STATS);
 }
 
 // ---- buttons ---------------------------------------------------------------

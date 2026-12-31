@@ -4,10 +4,15 @@
  * One ScreenEntry per logical screen. Each entry owns an Ssd1306I2c driver
  * instance (1 KB framebuffer each) plus the online/dirty/page state.
  *
- * The one rule every function must keep: the mux is selected exactly for the
- * duration of one screen's work, then deselected. pca9548a.select() already
- * no-ops on a re-select of the same channel, so a screen that draws and
- * flushes costs one upstream transaction for the mux, not one per page.
+ * The one rule every function must keep: one frame owns the mux, not one
+ * primitive. beginFrame() selects the channel for a whole frame; clear(),
+ * printLine()/printKV(), drawTitleBar() and drawBitmap() then only write this
+ * screen's framebuffer (no upstream transaction); flush() pushes the
+ * framebuffer and endFrame() releases the channel. A frame on the multi-panel
+ * topology therefore costs one select write and one deselect write, not one
+ * pair per drawing call. frameOpen is the only "channel held" bit: flush()
+ * and endFrame() both clear it, and endFrame() is idempotent, so every early
+ * return leaves the bus idle with no channel selected between frames.
  */
 #include "screen.h"
 
@@ -32,6 +37,7 @@ struct ScreenEntry {
   Ssd1306I2c* oled = nullptr;
   bool online = false;
   bool dirty = true;   // start dirty: first update() must draw something
+  bool frameOpen = false;  // a frame currently holding this screen's channel
   PageState page = {0, 1};
 };
 
@@ -213,13 +219,51 @@ bool online(ScreenId id) {
   return g_screens[static_cast<uint8_t>(id)].online;
 }
 
+// Open one frame: select this screen's channel so the drawing primitives
+// below can write the framebuffer without re-selecting. Pairs with
+// endFrame(); flush() also releases a held frame on its way out.
+bool beginFrame(ScreenId id) {
+  if (!validId(id)) {
+    return false;
+  }
+  ScreenEntry& s = g_screens[static_cast<uint8_t>(id)];
+  if (!s.online) {
+    return false;
+  }
+  if (pca9548a::isDirect()) {
+    // No mux in the path: the panel sits on the bus directly. Mark the frame
+    // open anyway so flush()/endFrame() release it cleanly; deselectAll()
+    // itself no-ops in this topology.
+    s.frameOpen = true;
+    return true;
+  }
+  if (!pca9548a::select(channelOf(id))) {
+    s.frameOpen = false;
+    return false;
+  }
+  s.frameOpen = true;
+  return true;
+}
+
+// Release the channel selected by beginFrame(), if this frame holds one.
+// Idempotent: flush() already clears frameOpen, so a later endFrame() is a
+// no-op. Safe to call after a frame that never opened.
+void endFrame(ScreenId id) {
+  if (!validId(id)) {
+    return;
+  }
+  ScreenEntry& s = g_screens[static_cast<uint8_t>(id)];
+  if (s.frameOpen) {
+    s.frameOpen = false;
+    pca9548a::deselectAll();
+  }
+}
+
 // Two clearing paths exist on purpose and they are not interchangeable:
 //   clear()            -- public, offline-gated, marks the screen dirty
 //   s.oled->clear()    -- framebuffer only, no bus transaction, no gate
-// drawTitleBar() uses the second one because it runs AFTER select(), where
-// taking the public one would deselect the channel it is about to draw on
-// (and, in the single-panel topology, double-book the panel). If you are
-// adding a third caller, pick deliberately.
+// Both write the framebuffer only; the channel belongs to the frame opened by
+// beginFrame(), so neither path selects or releases the mux itself.
 void clear(ScreenId id) {
   if (!validId(id)) {
     return;
@@ -228,11 +272,7 @@ void clear(ScreenId id) {
   if (!s.online) {
     return;  // offline: framebuffer content is irrelevant, skip the work
   }
-  if (!pca9548a::select(channelOf(id))) {
-    return;
-  }
   s.oled->clear();
-  pca9548a::deselectAll();
   s.dirty = true;
 }
 
@@ -244,9 +284,7 @@ void printLine(ScreenId id, uint8_t row, const char* text) {
   if (!s.online) {
     return;
   }
-  if (!pca9548a::select(channelOf(id))) {
-    return;
-  }
+  // Framebuffer-only primitive; mux ownership belongs to the frame.
   // 7 text rows fit in 64 pixels (8 px each). Row 0 is reserved for the
   // title bar, so the body range is 1..7; clamp anything larger.
   if (row < 1) {
@@ -256,7 +294,6 @@ void printLine(ScreenId id, uint8_t row, const char* text) {
     row = 7;
   }
   s.oled->drawText5x7(0, row, text);
-  pca9548a::deselectAll();
   s.dirty = true;
 }
 
@@ -280,27 +317,22 @@ void drawTitleBar(ScreenId id, const char* title, bool focused) {
   if (!s.online) {
     return;
   }
-  // Clear BEFORE the mux select, and unconditionally.
+  // Clear BEFORE anything else, unconditionally.
   //
   // clear() only zeroes this screen's own framebuffer; it touches no bus, so
-  // it has no business being behind an I2C gate. It used to sit after the
+  // it has no business being behind an I2C gate. It used to sit after a
   // select() early-return, which produced a double-exposure bug on page flips
-  // (reported 2026-10-17): a transient mux NACK made drawTitleBar() bail out
-  // before clearing, while the printKV() calls that follow each re-select the
-  // channel and can succeed. drawText5x7() ORs glyph pixels and never erases
+  // (reported 2026-10-17): a transient mux NACK bailed the title bar out
+  // before clearing, while the printKV() calls that follow each re-selected
+  // the channel and succeeded. drawText5x7() ORs glyph pixels and never erases
   // ("off pixels do not overwrite what is already there"), so the new page was
   // painted on top of the old page's framebuffer. Two screens of text, one
   // panel.
   //
   // The invariant worth keeping: if anything of this frame is drawn, the
-  // framebuffer it lands on started from zero.
+  // framebuffer it lands on started from zero. The mux select itself lives
+  // in beginFrame(), outside this primitive.
   s.oled->clear();
-  if (!pca9548a::select(channelOf(id))) {
-    // Framebuffer is cleared and the body rows below still select and write
-    // their own text, so letting them paint is safe: at worst the title bar
-    // is missing for one frame, and the next tick redraws it.
-    return;
-  }
   // Row 0 is the title bar. Focused screens draw it inverted (all pixels on
   // with the text knocked out), the cheapest "this screen is focused" marker
   // that survives a glance from across the desk.
@@ -314,7 +346,6 @@ void drawTitleBar(ScreenId id, const char* title, bool focused) {
   if (focused) {
     s.oled->invertPageSpan(0, OLED_WIDTH - 1, 0);
   }
-  pca9548a::deselectAll();
   s.dirty = true;
 }
 
@@ -333,11 +364,8 @@ void drawBitmap(ScreenId id, uint8_t x, uint8_t y, const uint8_t* cols,
   if (!s.online) {
     return;
   }
-  if (!pca9548a::select(channelOf(id))) {
-    return;
-  }
+  // Framebuffer-only primitive; mux ownership belongs to the frame.
   s.oled->drawBits(x, y, cols, n, rowsHeight);
-  pca9548a::deselectAll();
   s.dirty = true;
 }
 
@@ -363,11 +391,16 @@ void flush(ScreenId id) {
   if (!s.online) {
     return;  // Screen Absent: no I2C traffic at all (HARDWARE.md 6.2)
   }
-  if (!pca9548a::select(channelOf(id))) {
-    return;
+  const bool held = s.frameOpen;
+  if (!held) {
+    // Standalone flush (no open frame): select, push, release ourselves.
+    if (!pca9548a::select(channelOf(id))) {
+      return;
+    }
   }
   s.oled->flush();
   pca9548a::deselectAll();
+  s.frameOpen = false;
   s.dirty = false;
 }
 
@@ -381,8 +414,8 @@ void update() {
     if (!g_screens[i].online || !g_screens[i].dirty) {
       continue;
     }
-    // The caller's draw functions select the channel themselves, so all
-    // that is left here is the push.
+    // No frame was opened around this path: flush() selects/releases the
+    // channel itself. All that is left here is the push.
     flush(id);
   }
 }
