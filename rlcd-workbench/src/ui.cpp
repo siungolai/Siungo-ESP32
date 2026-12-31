@@ -256,19 +256,21 @@ void drawHeader(U8G2 *g, const AppState &s, bool showTime) {
 }
 
 bool footerNote(const AppState &s, char *buf, size_t cap) {
+  // 中段异常提示跟随当前页这台服务器（issue #49）。
+  const AppState::ServerState &sv = s.servers[s.serverPage];
   const char *note = nullptr;
-  if (!s.serverHasData) {
+  if (!sv.hasData) {
     note = "无数据";
   } else if (s.wifi != WIFI_ON) {
     note = "离线";
-  } else if (s.serverStale) {
+  } else if (sv.stale) {
     note = "停更";
   }
   if (note == nullptr) {
     return false;
   }
-  const uint32_t a = s.serverAgeSec;
-  if (!s.serverHasData) {
+  const uint32_t a = sv.ageSec;
+  if (!sv.hasData) {
     snprintf(buf, cap, "%s", note);
   } else if (a < 60) {
     snprintf(buf, cap, "%s %us", note, (unsigned)a);
@@ -505,9 +507,20 @@ void drawServer(U8G2 *g, const AppState &s) {
   vline(g, cfg::kSplitX, cfg::kContentTop, cfg::kContentBottom - cfg::kContentTop);
   g->setDrawColor(INK);
 
+  // 面板二内按台分页：左栏详情与右栏探针/证书都跟随当前页这台服务器。
+  const AppState::ServerState &sv = s.servers[s.serverPage];
   char buf[48];
 
-  // ---- 左栏：4 行，行距 62 ----
+  // ---- 页头：<别名>   <page+1>/<count>，wqy12，基线 y=38 ----
+  g->setFont(F_CN);
+  if (sv.alias != nullptr) {
+    textClipped(g, cfg::kMarginL, 38, sv.alias, 150);
+  }
+  char pageTag[16];
+  snprintf(pageTag, sizeof(pageTag), "%d/%d", s.serverPage + 1, s.serverCount);
+  textRight(g, 196, 38, pageTag);
+
+  // ---- 左栏：4 行，行距 56（页头基线 38，首行 y0=42，末行进度条底 y=261）----
   struct Row {
     const char *label;
     const char *detail;
@@ -515,41 +528,41 @@ void drawServer(U8G2 *g, const AppState &s) {
     int pct;  // <0 表示不画进度条
   };
   Row rows[4];
-  const bool kCpu = (s.known & AppState::KN_CPU) != 0;
-  const bool kMem = (s.known & AppState::KN_MEM) != 0;
-  const bool kDisk = (s.known & AppState::KN_DISK) != 0;
-  const bool kLoad = (s.known & AppState::KN_LOAD) != 0;
+  const bool kCpu = (sv.known & AppState::KN_CPU) != 0;
+  const bool kMem = (sv.known & AppState::KN_MEM) != 0;
+  const bool kDisk = (sv.known & AppState::KN_DISK) != 0;
+  const bool kLoad = (sv.known & AppState::KN_LOAD) != 0;
 
-  rows[0] = {"CPU", nullptr, {0}, kCpu ? s.cpuPct : -1};
+  rows[0] = {"CPU", nullptr, {0}, kCpu ? sv.cpuPct : -1};
   if (kCpu) {
-    snprintf(rows[0].value, sizeof(rows[0].value), "%d%%", s.cpuPct);
+    snprintf(rows[0].value, sizeof(rows[0].value), "%d%%", sv.cpuPct);
   } else {
     snprintf(rows[0].value, sizeof(rows[0].value), "--");
   }
 
-  rows[1] = {"内存", kMem ? s.memDetail : nullptr, {0}, kMem ? s.memPct : -1};
+  rows[1] = {"内存", kMem ? sv.memDetail : nullptr, {0}, kMem ? sv.memPct : -1};
   if (kMem) {
-    snprintf(rows[1].value, sizeof(rows[1].value), "%d%%", s.memPct);
+    snprintf(rows[1].value, sizeof(rows[1].value), "%d%%", sv.memPct);
   } else {
     snprintf(rows[1].value, sizeof(rows[1].value), "--");
   }
 
-  rows[2] = {"磁盘", kDisk ? s.diskDetail : nullptr, {0}, kDisk ? s.diskPct : -1};
+  rows[2] = {"磁盘", kDisk ? sv.diskDetail : nullptr, {0}, kDisk ? sv.diskPct : -1};
   if (kDisk) {
-    snprintf(rows[2].value, sizeof(rows[2].value), "%d%%", s.diskPct);
+    snprintf(rows[2].value, sizeof(rows[2].value), "%d%%", sv.diskPct);
   } else {
     snprintf(rows[2].value, sizeof(rows[2].value), "--");
   }
 
   rows[3] = {"负载", nullptr, {0}, -1};
   if (kLoad) {
-    snprintf(rows[3].value, sizeof(rows[3].value), "%.2f", (double)s.load1);
+    snprintf(rows[3].value, sizeof(rows[3].value), "%.2f", (double)sv.load1);
   } else {
     snprintf(rows[3].value, sizeof(rows[3].value), "--");
   }
 
   for (int i = 0; i < 4; ++i) {
-    const int y0 = 32 + i * 62;
+    const int y0 = 42 + i * 56;
     g->setFont(F_CN);
     text(g, cfg::kMarginL, y0 + 11, rows[i].label);
     if (rows[i].detail != nullptr) {
@@ -565,12 +578,12 @@ void drawServer(U8G2 *g, const AppState &s) {
     }
   }
 
-  // ---- 右栏：7 行（六个探针 + 证书），行距 34 ----
-  for (int i = 0; i < 6 && i < s.probeCount; ++i) {
+  // ---- 右栏：7 行（六个探针 + 证书），行距 34，跟随当前页这台 ----
+  for (int i = 0; i < 6 && i < sv.probeCount; ++i) {
     const int y0 = 32 + i * 34;
     g->setFont(F_CN);
-    text(g, cfg::kCalLeft, y0 + 11, s.probes[i].label);
-    switch (s.probes[i].state) {
+    text(g, cfg::kCalLeft, y0 + 11, sv.probes[i].label);
+    switch (sv.probes[i].state) {
       case PROBE_OK:
         chipOk(g, cfg::kMarginR - 19, y0 - 1);
         break;
@@ -588,8 +601,8 @@ void drawServer(U8G2 *g, const AppState &s) {
   g->setFont(F_CN);
   text(g, cfg::kCalLeft, y0 + 11, "证书");
   g->setFont(F_VAL);
-  if ((s.known & AppState::KN_CERT) != 0) {
-    snprintf(buf, sizeof(buf), "%d", s.certDays);
+  if ((sv.known & AppState::KN_CERT) != 0) {
+    snprintf(buf, sizeof(buf), "%d", sv.certDays);
   } else {
     snprintf(buf, sizeof(buf), "--");
   }
@@ -646,14 +659,15 @@ void drawAbout(U8G2 *g, const AppState &s) {
 
   g->setFont(F_CN);
   // 数据源与密钥两行只显示脱敏口径（issue #48）：不显示主机名/路径/请求头名/本地文件名。
-  // 台数取 cfg::kServerCount；密钥是否配置由 snapshot::hasMonitorKey() 只读查询。
+  // 台数取 snapshot::count()（实际已配置服务器数）；密钥是否配置由
+  // snapshot::hasMonitorKey(0) 只读查询（首台沿用 MONITOR_KEY 口径）。
   static char s_dataRow[48];
-  snprintf(s_dataRow, sizeof(s_dataRow), "数据源  %d 台（已配置）", cfg::kServerCount);
+  snprintf(s_dataRow, sizeof(s_dataRow), "数据源  %d 台（已配置）", snapshot::count());
   // 版本号从 version.h 来，不写字面量 —— 关于页与开机报告必须说同一个数。
   static char s_verRow[40];
   snprintf(s_verRow, sizeof(s_verRow), "固件    %s (%s)", ver::kVersion, ver::kDate);
   static char s_keyRow[40];
-  snprintf(s_keyRow, sizeof(s_keyRow), "密钥  %s", snapshot::hasMonitorKey() ? "已配置" : "未配置");
+  snprintf(s_keyRow, sizeof(s_keyRow), "密钥  %s", snapshot::hasMonitorKey(0) ? "已配置" : "未配置");
   const char *kRows[] = {
       "目标板  Waveshare ESP32-S3-RLCD-4.2",
       s_verRow,

@@ -80,15 +80,6 @@ struct AppState {
   int tripMonthKey = 202610;           // yyyymm，用来防「换月瞬间标错月份」
   uint8_t tripCount[32] = {};          // 索引 1..31
 
-  Probe probes[7] = {};  // 面板二右栏：六个服务探针 + 证书单独占一行
-  int probeCount = 0;
-  int cpuPct = 23;
-  int memPct = 71;
-  int diskPct = 53;
-  float load1 = 0.42f;
-  char memDetail[32] = "1229M/453M/1682M";
-  char diskDetail[32] = "21.4G/18.6G/40.0G";
-
   // 哪些行是真的有值。没置位的画「—」而不是画一个看起来像真数据的 0 ——
   // 「服务器还没回话」和「CPU 占用 0%」在屏上不能长成一个样。
   enum : uint8_t {
@@ -98,13 +89,30 @@ struct AppState {
     KN_LOAD = 1 << 3,
     KN_CERT = 1 << 4,
   };
-  uint8_t known = 0;
-  int certDays = 74;
 
-  // 服务器数据的新鲜度：页尾要能说出「数据是 42 秒前的」。
-  bool serverHasData = false;
-  bool serverStale = false;
-  uint32_t serverAgeSec = 0;
+  // 单台服务器的面板二状态（issue #49，左栏按台分页）。
+  struct ServerState {
+    const char *alias = nullptr;  // 屏上页头别名（脱敏，来自 cfg::kServerAlias）
+    Probe probes[7] = {};        // 六个服务探针 + 证书单独占一行
+    int probeCount = 0;
+    int cpuPct = 23;
+    int memPct = 71;
+    int diskPct = 53;
+    float load1 = 0.42f;
+    char memDetail[32] = "1229M/453M/1682M";
+    char diskDetail[32] = "21.4G/18.6G/40.0G";
+    uint8_t known = 0;
+    int certDays = 74;
+    // 该台数据的新鲜度：页尾要能说出「数据是 42 秒前的」。
+    bool hasData = false;
+    bool stale = false;
+    uint32_t ageSec = 0;
+  };
+
+  // 面板二内按台分页：serverCount 台，serverPage 为当前页索引（0 起）。
+  ServerState servers[cfg::kMaxServers] = {};
+  int serverCount = 1;
+  int serverPage = 0;
 
   // 待办三态与服务器面板同构：「还没拿到」「拿到了」「拿到了但有坏行」必须
   // 分得开。没有 todoHasData 的话，首次上电会显示「无待办」——那不是未知，
