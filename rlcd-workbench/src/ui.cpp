@@ -8,6 +8,7 @@
 
 #include "goose_frames.h"
 #include "settings.h"
+#include "snapshot.h"
 #include "version.h"
 
 #include <cmath>
@@ -644,20 +645,22 @@ void drawAbout(U8G2 *g, const AppState &s) {
   g->setDrawColor(INK);
 
   g->setFont(F_CN);
-  // 数据源主机来自 src/secrets.h，所以这一行必须运行时拼 —— 不能写成字符串字面量，
-  // 否则真实域名又回到公开仓库里了。
+  // 数据源与密钥两行只显示脱敏口径（issue #48）：不显示主机名/路径/请求头名/本地文件名。
+  // 台数取 cfg::kServerCount；密钥是否配置由 snapshot::hasMonitorKey() 只读查询。
   static char s_dataRow[48];
-  snprintf(s_dataRow, sizeof(s_dataRow), "数据源  %s/status/", cfg::kDataHost);
+  snprintf(s_dataRow, sizeof(s_dataRow), "数据源  %d 台（已配置）", cfg::kServerCount);
   // 版本号从 version.h 来，不写字面量 —— 关于页与开机报告必须说同一个数。
   static char s_verRow[40];
   snprintf(s_verRow, sizeof(s_verRow), "固件    %s (%s)", ver::kVersion, ver::kDate);
+  static char s_keyRow[40];
+  snprintf(s_keyRow, sizeof(s_keyRow), "密钥  %s", snapshot::hasMonitorKey() ? "已配置" : "未配置");
   const char *kRows[] = {
       "目标板  Waveshare ESP32-S3-RLCD-4.2",
       s_verRow,
       "屏幕    4.2 寸 400x300 全反射黑白",
       "时间源  PCF85063 RTC + NTP 校正",
       s_dataRow,
-      "密钥    X-Monitor-Key（src/secrets.h）",
+      s_keyRow,
   };
   int y = 44;
   for (const char *row : kRows) {
