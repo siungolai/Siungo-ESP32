@@ -345,7 +345,11 @@ void loop() {
 
   // ---- 每秒刷新屏幕 ----
   if (now - lastRefresh < REFRESH_MS) {
-    return;  // 非阻塞：到点才干活，其余时间让出 CPU
+    // 非阻塞：到点才干活。先让出一次 CPU（delay 在 Arduino-ESP32 下走
+    // vTaskDelay，约 1 个 tick）；否则 loopTask 紧循环会把 core 1 吃满，
+    // 空闲任务拿不到时间片。
+    delay(1);
+    return;
   }
   lastRefresh += REFRESH_MS;  // 累加而非赋值，避免单次超时造成长期漂移
   ++refreshCount;
@@ -374,4 +378,8 @@ void loop() {
                   wifiStatusText(WiFi.status()),
                   static_cast<unsigned long>(refreshCount));
   }
+
+  // 每轮主循环结束前再让出一次 CPU（约 1 ms tick），给空闲任务 / 其它任务
+  // 留时间片；节拍仍由上面的 lastRefresh += REFRESH_MS 累加驱动，不受影响。
+  delay(1);
 }
