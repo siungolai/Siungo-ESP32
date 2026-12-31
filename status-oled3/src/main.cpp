@@ -512,6 +512,9 @@ void renderScreen(screen::ScreenId id) {
   if (!screen::showable(id)) {
     return;
   }
+  // One frame owns the mux: beginFrame selects the channel once, the draw*
+  // functions only write the framebuffer, flush pushes it, endFrame releases.
+  screen::beginFrame(id);
   switch (id) {
     case screen::SCREEN_LOCAL:
       drawLocal();
@@ -526,6 +529,7 @@ void renderScreen(screen::ScreenId id) {
       break;
   }
   screen::flush(id);
+  screen::endFrame(id);
 }
 
 // ---- button handling ------------------------------------------------------
