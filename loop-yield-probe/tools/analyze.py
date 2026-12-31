@@ -61,8 +61,8 @@ def report(arms, key, label):
         if mean_diff * med_diff < 0:
             print("  方向不一致：均值差与 P50 差符号相反 -> 判不可信，补样本重测")
     if "A1" in vals and "A2" in vals:
-        drift = abs(vals["A2"][-1] - vals["A1"][0])
-        print(f"  A 组内漂移（A2 末值 - A1 首值 绝对值）={drift:.1f}")
+        drift = abs(vals["A2"][-1] - vals["A2"][0])
+        print(f"  A 组内漂移（A2 档末值 - A2 档首值 绝对值）={drift:.1f}")
 
 
 def main():
