@@ -12,6 +12,7 @@
 #   - status-oled/tools/check_layout.py
 #   - status-oled/tools/test-hooks.sh（sh 运行，18 个用例）
 #   - clock-oled/tools/check-font-coverage.py
+#   - loop-yield-probe/tools/analyze-selftest.py
 #   - rlcd-workbench/tools/config-selftest.py
 #
 # 退出码：0 = 全部通过；非 0 = 存在失败用例。
@@ -60,6 +61,7 @@ run_py status-oled3/tools/status-check-size-selftest.py
 run_py pet-oled3/tools/screen-mux-frame-selftest.py
 run_py status-oled/tools/check_layout.py
 run_py clock-oled/tools/check-font-coverage.py
+run_py loop-yield-probe/tools/analyze-selftest.py
 run_py rlcd-workbench/tools/config-selftest.py
 
 echo "== status-oled/tools/test-hooks.sh =="
