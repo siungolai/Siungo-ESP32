@@ -503,24 +503,10 @@ void drawLocal(U8G2 *g, const AppState &s) {
 
 // ---- 面板二：服务器 ----
 
-void drawServer(U8G2 *g, const AppState &s) {
-  vline(g, cfg::kSplitX, cfg::kContentTop, cfg::kContentBottom - cfg::kContentTop);
-  g->setDrawColor(INK);
-
-  // 面板二内按台分页：左栏详情与右栏探针/证书都跟随当前页这台服务器。
-  const AppState::ServerState &sv = s.servers[s.serverPage];
-  char buf[48];
-
-  // ---- 页头：<别名>   <page+1>/<count>，wqy12，基线 y=38 ----
-  g->setFont(F_CN);
-  if (sv.alias != nullptr) {
-    textClipped(g, cfg::kMarginL, 38, sv.alias, 150);
-  }
-  char pageTag[16];
-  snprintf(pageTag, sizeof(pageTag), "%d/%d", s.serverPage + 1, s.serverCount);
-  textRight(g, 196, 38, pageTag);
-
-  // ---- 左栏：4 行，行距 56（页头基线 38，首行 y0=42，末行进度条底 y=261）----
+// ---- 左栏单台版式（N=1，issue #49 既有版式，逐像素不动）----
+// 4 行、行距 56（页头基线 38，首行 y0=42，末行进度条底 y=261）、进度条宽 192；
+// 内存/磁盘 detail 明细行只有这个版式放得下，N≥2 的分带版式不带明细行。
+void drawServerSingle(U8G2 *g, const AppState::ServerState &sv) {
   struct Row {
     const char *label;
     const char *detail;
@@ -576,6 +562,112 @@ void drawServer(U8G2 *g, const AppState &s) {
       box(g, cfg::kMarginL, by, bw, bh);
       fill(g, cfg::kMarginL + 1, by + 1, (bw - 2) * rows[i].pct / 100, bh - 2);
     }
+  }
+}
+
+// ---- 左栏分带版式（N≥2，issue #85）：左栏按台均分 N 条带同屏监看 ----
+// 每带 = 脱敏别名行（选中带反显）+ CPU/内存/磁盘/负载四行紧凑指标
+// （标签 + 迷你进度条 + 数值同行排列）。第二台未部署/未配置时 known 不置位，
+// 数值画「--」、不画进度条 —— 不伪造 0。右栏探针/证书与页尾仍跟随
+// serverPage 选中台；KEY 短按翻台行为不变（main.cpp）。
+void drawServerBands(U8G2 *g, const AppState &s) {
+  const int bandH = (cfg::kContentBottom + 1 - cfg::kBandTop) / s.serverCount;
+  int pitch = (bandH - cfg::kBandRowBase - 4) / 3;
+  if (pitch > cfg::kBandRowPitchMax) pitch = cfg::kBandRowPitchMax;
+  if (pitch < cfg::kBandRowPitchMin) pitch = cfg::kBandRowPitchMin;
+
+  struct BandRow {
+    const char *label;
+    char value[16];
+    int pct;  // <0 = 无读数：数值画「--」，不画进度条
+  };
+  BandRow rows[4];
+
+  for (int b = 0; b < s.serverCount; ++b) {
+    const AppState::ServerState &sv = s.servers[b];
+    const int top = cfg::kBandTop + b * bandH;
+    const bool kCpu = (sv.known & AppState::KN_CPU) != 0;
+    const bool kMem = (sv.known & AppState::KN_MEM) != 0;
+    const bool kDisk = (sv.known & AppState::KN_DISK) != 0;
+    const bool kLoad = (sv.known & AppState::KN_LOAD) != 0;
+
+    rows[0] = {"CPU", {0}, kCpu ? sv.cpuPct : -1};
+    if (kCpu) {
+      snprintf(rows[0].value, sizeof(rows[0].value), "%d%%", sv.cpuPct);
+    } else {
+      snprintf(rows[0].value, sizeof(rows[0].value), "--");
+    }
+
+    rows[1] = {"内存", {0}, kMem ? sv.memPct : -1};
+    if (kMem) {
+      snprintf(rows[1].value, sizeof(rows[1].value), "%d%%", sv.memPct);
+    } else {
+      snprintf(rows[1].value, sizeof(rows[1].value), "--");
+    }
+
+    rows[2] = {"磁盘", {0}, kDisk ? sv.diskPct : -1};
+    if (kDisk) {
+      snprintf(rows[2].value, sizeof(rows[2].value), "%d%%", sv.diskPct);
+    } else {
+      snprintf(rows[2].value, sizeof(rows[2].value), "--");
+    }
+
+    rows[3] = {"负载", {0}, -1};
+    if (kLoad) {
+      snprintf(rows[3].value, sizeof(rows[3].value), "%.2f", (double)sv.load1);
+    } else {
+      snprintf(rows[3].value, sizeof(rows[3].value), "--");
+    }
+
+    g->setFont(F_CN);
+    // 别名行：选中带反显（INK 底 + PAPER 字），未选中带正常墨色。
+    if (sv.alias != nullptr) {
+      if (b == s.serverPage) {
+        fill(g, cfg::kMarginL, top + cfg::kBandAliasBase - 10, 154, 12);
+        g->setDrawColor(PAPER);
+        textClipped(g, cfg::kMarginL, top + cfg::kBandAliasBase, sv.alias, 150);
+        g->setDrawColor(INK);
+      } else {
+        textClipped(g, cfg::kMarginL, top + cfg::kBandAliasBase, sv.alias, 150);
+      }
+    }
+
+    for (int j = 0; j < 4; ++j) {
+      const int y0 = top + cfg::kBandRowBase + j * pitch;
+      g->setFont(F_CN);
+      text(g, cfg::kMarginL, y0, rows[j].label);
+      if (rows[j].pct >= 0) {
+        box(g, cfg::kBandBarX, y0 - 9, cfg::kBandBarW, cfg::kBandBarH);
+        fill(g, cfg::kBandBarX + 1, y0 - 8, (cfg::kBandBarW - 2) * rows[j].pct / 100,
+             cfg::kBandBarH - 2);
+      }
+      textRight(g, 196, y0, rows[j].value);
+    }
+  }
+}
+
+void drawServer(U8G2 *g, const AppState &s) {
+  vline(g, cfg::kSplitX, cfg::kContentTop, cfg::kContentBottom - cfg::kContentTop);
+  g->setDrawColor(INK);
+
+  // 面板二内按台分页：页头别名与右栏探针/证书跟随当前页选中台。
+  const AppState::ServerState &sv = s.servers[s.serverPage];
+  char buf[48];
+
+  // ---- 页头：<别名>   <page+1>/<count>，wqy12，基线 y=38 ----
+  g->setFont(F_CN);
+  if (sv.alias != nullptr) {
+    textClipped(g, cfg::kMarginL, 38, sv.alias, 150);
+  }
+  char pageTag[16];
+  snprintf(pageTag, sizeof(pageTag), "%d/%d", s.serverPage + 1, s.serverCount);
+  textRight(g, 196, 38, pageTag);
+
+  // ---- 左栏：N=1 走原单台版式（逐像素不变）；N≥2 走分带同屏（issue #85）----
+  if (s.serverCount == 1) {
+    drawServerSingle(g, sv);
+  } else {
+    drawServerBands(g, s);
   }
 
   // ---- 右栏：7 行（六个探针 + 证书），行距 34，跟随当前页这台 ----

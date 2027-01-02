@@ -14,6 +14,7 @@
 #   - clock-oled/tools/check-font-coverage.py
 #   - loop-yield-probe/tools/analyze-selftest.py
 #   - rlcd-workbench/tools/config-selftest.py
+#   - rlcd-workbench/tools/panel2-band-selftest.py
 #
 # 退出码：0 = 全部通过；非 0 = 存在失败用例。
 # 用法：sh scripts/ci/test.sh
@@ -63,6 +64,7 @@ run_py status-oled/tools/check_layout.py
 run_py clock-oled/tools/check-font-coverage.py
 run_py loop-yield-probe/tools/analyze-selftest.py
 run_py rlcd-workbench/tools/config-selftest.py
+run_py rlcd-workbench/tools/panel2-band-selftest.py
 
 echo "== status-oled/tools/test-hooks.sh =="
 sh status-oled/tools/test-hooks.sh
