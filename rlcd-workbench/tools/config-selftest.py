@@ -97,9 +97,26 @@ check(
 )
 
 # 5. snapshot.cpp 保留 out-of-range 日志串，且仅 ASCII
+# 校验对象是源码实际日志行字面量（从 snap_text 提取），不是脚本内常量；
+# 脚本内字面值 LOG 仅作提取失败时的兜底。
 LOG = "[snap] server count out of range"
 check("snapshot.cpp 保留 out-of-range 日志串", LOG in snap_text, f"未找到: {LOG}")
-check("日志串仅 ASCII", all(ord(c) < 128 for c in LOG), "含非 ASCII 字符")
+
+log_call_match = re.search(
+    r"kServerCountOutOfRange\s*\)\s*\{\s*logLine\(\"([^\"]*)\"\)",
+    snap_text,
+)
+source_log = log_call_match.group(1) if log_call_match else LOG
+check(
+    "snapshot.cpp 定位到 out-of-range logLine 调用",
+    bool(log_call_match),
+    "未从源码定位到 kServerCountOutOfRange 分支的 logLine 调用",
+)
+check(
+    "日志串仅 ASCII（源码实际字符）",
+    all(ord(c) < 128 for c in source_log),
+    f"源码日志串含非 ASCII 字符: {source_log}",
+)
 
 # 范围模型复核：与 C++ 同口径，越界回退缺省值
 def model_count(raw, upper, fallback):
