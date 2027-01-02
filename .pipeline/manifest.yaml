@@ -1,0 +1,10 @@
+spec_version: 2.1.2
+level: L1
+adopted_at: 2026-12-30
+adopted_commit: faf3a51b7620b010b9381e6ee3f9cb17c3d00b6f
+project_type: esp32-firmware
+owner: siungolai
+exemptions:
+  - rule: PIPE-EVID-003
+    reason: 实测台账与证据含设备标识与现场串口日志，按 Owner 决定仅留本地工作区不入库
+    expires: 2027-01-29
