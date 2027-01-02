@@ -198,7 +198,7 @@ static void render() {
     display.drawText5x7Y(0, 8, "--:--");
     display.drawText5x7Y(0, 24, "waiting for NTP");
     display.drawText5x7Y(0, 32, "check WiFi in");
-    display.drawText5x7Y(0, 48, "src/secrets.h");
+    display.drawText5x7Y(0, 48, "secrets/secrets.h");
     display.flush();
     return;
   }

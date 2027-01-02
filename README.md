@@ -10,7 +10,7 @@
 | [pin-probe](pin-probe/) | 板载 WS2812 通路自检（GPIO 21 与 GPIO 48 轮流点亮，判定板载灯到底在哪、以及板上有没有这颗灯） | ESP32-S3-DevKitC-1 N16R8 |
 | [uptime-oled](uptime-oled/) | 128x64 I2C OLED（**SSD1306**）显示通电时间，每 1s 刷新。SCL→GPIO4、SDA→GPIO5，零第三方依赖裸驱；附 `tools/i2c-scan`、`tools/bus-probe` 两个硬件诊断小工程 | ESP32-S3-DevKitC-1 N16R8 |
 | [dht11-oled](dht11-oled/) | **DHT11 温湿度实时监测**，每 1s 刷新屏幕。DATA→**GPIO7**、OLED SCL→GPIO4 / SDA→GPIO5；零第三方依赖自写时序；弃用 Adafruit DHT 库的原因见其 README | ESP32-S3-DevKitC-1 N16R8 |
-| [clock-oled](clock-oled/) | **联网时钟**：NTP 对时后显示时间与日期，每 1s 刷新，大号 HH:MM + 日期星期。每小时自动重新对时压漂移。OLED SCL→GPIO4 / SDA→GPIO5；**需先建 `src/secrets.h` 填 WiFi** | ESP32-S3-DevKitC-1 N16R8 |
+| [clock-oled](clock-oled/) | **联网时钟**：NTP 对时后显示时间与日期，每 1s 刷新，大号 HH:MM + 日期星期。每小时自动重新对时压漂移。OLED SCL→GPIO4 / SDA→GPIO5；**需先建 `secrets/secrets.h` 填 WiFi** | ESP32-S3-DevKitC-1 N16R8 |
 | [pet-oled3](pet-oled3/) | **养成类掌上宠物**（**M0 bringup 已完成，2026-10-21 上板实测通过**）：三块 SSD1306 分饰角色/数值/日志，经 **PCA9548A** 解决同址冲突；**两个轻触按钮**做「选动作 → 确认」，有源蜂鸣器出提示音。硬件接口与 `status-oled3` 完全同一套 | ESP32-S3-DevKitC-1 N16R8 |
 | [status-oled](status-oled/) | **ESP32 自身状态监视器**：单屏四页（总览/身份/堆/总线），轻触按钮循环翻页，每 1s 刷新数值。**不联网、零第三方依赖、无 secrets.h**；OLED SCL→GPIO4 / SDA→GPIO5，按钮→GPIO7（与 dht11-oled 的 DATA 脚冲突，同一时间只插一个）。**已编译通过，未上板** | ESP32-S3-DevKitC-1 N16R8 |
 | [status-oled3](status-oled3/) | **桌面状态显示器**（**M0 / M1a / M1b 已上板实测通过**，2026-10-17）：三块 SSD1306 分饰 ESP32 状态/阿里云服务器状态/邮箱未读数，经 **PCA9548A** 解决同址冲突；两个轻触按钮切换功能，有源蜂鸣器做通知提醒。M1b 服务器侧已部署到阿里云，设备侧持续取数中 | ESP32-S3-DevKitC-1 N16R8 |
@@ -73,7 +73,7 @@
   pio device monitor   # 串口监视，115200
   ```
 - **板子配置**：16MB Flash + 8MB OPI PSRAM，`-DARDUINO_USB_CDC_ON_BOOT=1`，串口走板子原生 USB。
-- **凭据**：WiFi 名密码写在 `src/secrets.h`，已进 `.gitignore`；目录里只留 `src/secrets.h.example` 模板。**永远不要把 secrets.h 提交上来。**
+- **凭据**：WiFi 名密码等真实凭据写在各项目的 `secrets/secrets.h`（敏感信息文件夹，issue #86），已进 `.gitignore`；各项目 `secrets/` 里只留 `secrets.h.example` 模板与 README。**永远不要把 secrets.h 提交上来。**
 - **构建产物**：`.pio/` 已忽略，不入库。
 - **安全**：S3 的 IO 是 3.3V 电平。把 GPIO 直接短到 GND 或 3V3 会烧 IO；调试时先接线后上电。
 - **平台版本**：`platformio.ini` 里除 `rlcd-workbench` 外，其余工程都写的是**未锁版本的** `platform = espressif32`（当前解析到 espressif32 7.1.3 / Arduino-ESP32 **2.0.17** / IDF 4.4.7）。`rlcd-workbench` **单独锁** `espressif32@~8.0.0`（Arduino-ESP32 3.3.12 / IDF 5.5.5）——它需要 IDF 5 的 `i2c_master` 驱动，而 2.0.17 没有。**其余工程若将来也要升版本，需单独评估 2.0.17 → 3.x 的行为变更**。
@@ -85,7 +85,7 @@
 - **板载灯不亮** → `pin-probe`（1 分钟判定：是 GPIO 号问题，还是板上根本没这颗灯）
 - 要用 OLED 显示运行时长 → `uptime-oled`（屏幕探测不到时会报清楚是接线还是地址问题，并附硬件诊断工具）
 - **要看这块板子现在怎么样（不联网）** → `status-oled`（单屏四页 + 按钮翻页，RAM 6.2% / Flash 8.6%，已可编译）
-- **要显示时间与日期** → `clock-oled`（先建 `src/secrets.h` 填 WiFi，否则编译不过）
+- **要显示时间与日期** → `clock-oled`（先建 `secrets/secrets.h` 填 WiFi，否则编译不过）
 - **要测温湿度** → `dht11-oled`（DATA 接 GPIO7；屏幕会直接显示是"没接传感器"还是"线接错了"）
 - **要做三块屏的项目 / 要玩 I2C 多路复用** → `pet-oled3`（**M0 已上板实测通过**，有 `src/` 固件；先读它的 `docs/策划案.md`——**硬件接口已与 `status-oled3` 对齐**，接线直接照抄）
 - **要看服务器 / 邮箱 / 设备自身状态** → `status-oled3`（**M0 / M1a / M1b 已上板实测通过**，有 `src/` 固件；三屏 + 按钮 + 蜂鸣器 + 聚合端点，先读它的 [`status-oled3/docs/adr/`](status-oled3/docs/adr/)，剩余工作是证书固定与逐账号邮箱状态数组）

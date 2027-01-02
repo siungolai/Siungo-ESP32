@@ -3,9 +3,9 @@
  *
  * This file holds ONLY pins, addresses, and timing. No secrets here.
  * The WiFi password and the aggregator X-Monitor-Key are secrets and
- * go into src/secrets.h at M1 (already covered by the repo-root
- * .gitignore rule for src/secrets.h, so they never get committed);
- * precedent: the clock-oled project's src/secrets.h.
+ * go into secrets/secrets.h at M1 (covered by the repo-root .gitignore
+ * rules for the secrets/ folder, so they never get committed);
+ * precedent: the per-project secrets/ folder convention (issue #86).
  *
  * Pin basis: docs/adr/0007-gpio-assignment-buttons-and-buzzer.md
  * Hard constraints: HARDWARE.md section 1.2 (usable GPIO pool) and
@@ -197,7 +197,7 @@ constexpr const char* DATA_PATH = "/status/snapshot.json";
 constexpr const char* MAILBOX_PATH = "/status/mailbox.json";
 
 // Shared key for M1b, sent as the X-Monitor-Key request header. EMPTY at
-// M1a because /api/health is public. The key itself lives in src/secrets.h
+// M1a because /api/health is public. The key itself lives in secrets/secrets.h
 // (gitignored), never here; only the header NAME is a build constant.
 constexpr const char* MONITOR_KEY_HEADER = "X-Monitor-Key";
 

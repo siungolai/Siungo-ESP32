@@ -81,7 +81,7 @@ void begin() {
   if (!credentialsUsable()) {
     g_configured = false;
     g_phase = Phase::Idle;
-    Serial.println("[wifi] not configured (fill WIFI_SSID/WIFI_PASS in src/secrets.h)");
+    Serial.println("[wifi] not configured (fill WIFI_SSID/WIFI_PASS in secrets/secrets.h)");
     return;
   }
   g_configured = true;

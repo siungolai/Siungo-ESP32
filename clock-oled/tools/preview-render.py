@@ -180,7 +180,7 @@ def render(font_cn, font5x7, *, synced, hour, minute, sec, year, month, day,
         s.draw_ascii(0, 2, "--:--", font5x7)
         s.draw_ascii(0, 4, "waiting for NTP", font5x7)
         s.draw_ascii(0, 5, "check WiFi in", font5x7)
-        s.draw_ascii(0, 6, "src/secrets.h", font5x7)
+        s.draw_ascii(0, 6, "secrets/secrets.h", font5x7)
         return s.to_image()
 
     # 第 2~3 页：大号 HH:MM
