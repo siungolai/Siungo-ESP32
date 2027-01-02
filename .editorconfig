@@ -26,11 +26,11 @@ insert_final_newline = true
 trim_trailing_whitespace = true
 
 # ------------------------------------------------------------------ 缩进
-# 本仓库现有风格：C/C++ 用 4 空格（见各项目 src/*.cpp 的真实缩进），
+# 本仓库现有风格：C/C++ 用 2 空格（跟随各项目 src/*.cpp 的真实缩进），
 # Python 用 4 空格，配置文件用 2 空格。跟随现状而非另立标准。
 [*.{c,cpp,h,hpp}]
 indent_style = space
-indent_size = 4
+indent_size = 2
 
 [*.ino]
 indent_style = space
