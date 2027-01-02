@@ -15,6 +15,7 @@
 | [status-oled](status-oled/) | **ESP32 自身状态监视器**：单屏四页（总览/身份/堆/总线），轻触按钮循环翻页，每 1s 刷新数值。**不联网、零第三方依赖、无 secrets.h**；OLED SCL→GPIO4 / SDA→GPIO5，按钮→GPIO7（与 dht11-oled 的 DATA 脚冲突，同一时间只插一个）。**已编译通过，未上板** | ESP32-S3-DevKitC-1 N16R8 |
 | [status-oled3](status-oled3/) | **桌面状态显示器**（**M0 / M1a / M1b 已上板实测通过**，2026-10-17）：三块 SSD1306 分饰 ESP32 状态/阿里云服务器状态/邮箱未读数，经 **PCA9548A** 解决同址冲突；两个轻触按钮切换功能，有源蜂鸣器做通知提醒。M1b 服务器侧已部署到阿里云，设备侧持续取数中 | ESP32-S3-DevKitC-1 N16R8 |
 | [rlcd-workbench](rlcd-workbench/) | **单屏多面板桌面工作台**（**v0.2.3 已上板（M11 省电三件套）**，下一步 M13 / v0.3.0：语音备忘 → 待办）：一块 4.2 寸 **400×300 全反射黑白屏**（ST7305，1bpp，**无背光**）分页显示本地 / 服务器**两个面板**（原定的 AI 对话面板本期连设计也不做），页首页尾常驻；板载 KEY + BOOT **两键**六个手势槽，含温湿度、电量、RTC 月历与待办。语音与 AI 通路**有意延期** | **Waveshare ESP32-S3-RLCD-4.2** |
+| [loop-yield-probe](loop-yield-probe/) | issue #41 真机测量脚手架（**非生产固件**）：复刻 5 个草图 loop() 等待路径做 A/B 对比，附离线分析脚本 | ESP32-S3-DevKitC-1 N16R8 |
 
 硬件与工具链参数（含实测数据）见 **[HARDWARE.md](HARDWARE.md)** —— 器件规格、接线、驱动接口与踩坑记录。
 
@@ -76,6 +77,7 @@
 - **构建产物**：`.pio/` 已忽略，不入库。
 - **安全**：S3 的 IO 是 3.3V 电平。把 GPIO 直接短到 GND 或 3V3 会烧 IO；调试时先接线后上电。
 - **平台版本**：`platformio.ini` 里除 `rlcd-workbench` 外，其余工程都写的是**未锁版本的** `platform = espressif32`（当前解析到 espressif32 7.1.3 / Arduino-ESP32 **2.0.17** / IDF 4.4.7）。`rlcd-workbench` **单独锁** `espressif32@~8.0.0`（Arduino-ESP32 3.3.12 / IDF 5.5.5）——它需要 IDF 5 的 `i2c_master` 驱动，而 2.0.17 没有。**其余工程若将来也要升版本，需单独评估 2.0.17 → 3.x 的行为变更**。
+- **本地钩子**：克隆后执行 `git config core.hooksPath .githooks` 启用 pre-commit（快检）与 pre-push（编译触及项目）；显式跳过用 `SKIP_HOOKS=1` 或 `SKIP_BUILD=1`，不使用 `--no-verify`。
 
 ## 从哪个开始
 
