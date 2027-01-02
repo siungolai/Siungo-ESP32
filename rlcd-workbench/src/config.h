@@ -306,6 +306,21 @@ constexpr uint32_t kSnapshotBackoffMaxMs = 120000;
 constexpr uint32_t kHttpTimeoutMs = 8000;
 constexpr uint32_t kHttpResponseMax = 1024;   // 与 status-oled3 一致；超了就是契约坏了
 
+// ---- 面板二左栏分带版式（issue #85，N≥2 同屏多台）----
+// N=1 不用这些：走原单台版式（ui.cpp 的 42 + i×56 行距 / 192 宽进度条），逐像素不变。
+// 带区从 kBandTop 到 kContentBottom，按 kServerCount 均分；每带 = 脱敏别名行 +
+// CPU/内存/磁盘/负载四行紧凑指标（标签 + 数值 + 迷你进度条），detail 明细行仅 N=1
+// 放得下。bandH 与指标行距在 ui.cpp 内由这些常量推导；tools/panel2-band-selftest.py
+// 用同一模型锁定 N=2..4 末带底部 ≤ kContentBottom、四行齐全、N=1 走旧版式分支。
+constexpr int kBandTop = 42;          // 首条带顶部（页头基线 38 之下）
+constexpr int kBandAliasBase = 9;     // 别名行基线（相对带顶）
+constexpr int kBandRowBase = 22;      // 首条指标行基线（相对带顶）
+constexpr int kBandRowPitchMin = 11;  // 指标行最小行距（N=4 时 11 px 仍不叠字）
+constexpr int kBandRowPitchMax = 24;  // 指标行最大行距（N=2 不必撑满整带）
+constexpr int kBandBarX = 36;         // 迷你进度条 x（标签两字宽 24 px 之后）
+constexpr int kBandBarW = 84;
+constexpr int kBandBarH = 5;
+
 // ---- 待办（M8，ADR-0020 取代 ADR-0006）----
 // 数据源换成网站的设备摘要端点：只读、服务端已经把「只取未完成 + 到期窗口
 // [本周一−14 天, 本周日] + 逾期置顶排序 + 上限 6 条」算好，设备只负责画。
