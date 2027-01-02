@@ -2,7 +2,7 @@
 
 #include <Arduino.h>
 
-// WiFi 连接管理：编译期写死凭据（src/secrets.h，gitignored），自带断线重连。
+// WiFi 连接管理：编译期写死凭据（secrets/secrets.h，gitignored），自带断线重连。
 //
 // 为什么不直接用 Arduino 的 WiFi.setAutoReconnect()：
 // 它内部的重试节奏我们看不见也改不了，而且和「我们自己再调一次 begin()」会打架。

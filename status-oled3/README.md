@@ -151,14 +151,14 @@ M1a 新增三个文件：
 |---|---|
 | `jsonfield.h/.cpp` | 手写扁平 JSON 取值器（`field()` / `number()` / `hasKey()`），[ADR-0010](docs/adr/0010-hand-written-json-value-extractor.md) |
 | `health.h/.cpp` | WiFi 连接、HTTPS 轮询、停更判定的全部状态；M1b 起轮询两份文档并直接按字面键暴露字段，`main.cpp` 不持有任何服务端状态 |
-| `secrets.h.example` | WiFi 凭据模板，复制成 `src/secrets.h` 后填值（已 gitignore，先例 `clock-oled`） |
+| `secrets.h.example` | WiFi 凭据模板（`secrets/` 下），复制成 `secrets/secrets.h` 后填值（已 gitignore） |
 
 编译（本机 Windows，无需服务器侧工具链）：
 
 ```powershell
-# 首次编译前必须先建 src/secrets.h，否则编译不过（缺 secrets.h 报错）
-copy src\secrets.h.example src\secrets.h
-# 然后编辑 src\secrets.h 填入 WIFI_SSID / WIFI_PASS
+# 首次编译前必须先建 secrets/secrets.h，否则编译不过（缺 secrets.h 报错）
+copy secrets\secrets.h.example secrets\secrets.h
+# 然后编辑 secrets\secrets.h 填入 WIFI_SSID / WIFI_PASS
 pio run --project-dir W:\Github\Siungo-ESP32\status-oled3
 pio run --project-dir W:\Github\Siungo-ESP32\status-oled3 -t upload
 pio device monitor -b 115200   # 或 VS Code 的 PlatformIO 串口监视器
@@ -246,7 +246,7 @@ focused screen     : ESP32
 | 设备串口 | `[poll] snapshot ok polls=16/17/18`，无解析失败 |
 | 邮箱 IMAP | `available=1 unread=41`，设备 `[poll] mailbox ok available=1 unread=41` |
 
-`src/secrets.h` 的 `MONITOR_KEY` 已填入主站真值（44 字符，**不进 git**）。
+`secrets/secrets.h` 的 `MONITOR_KEY` 已填入主站真值（44 字符，**不进 git**）。
 
 **部署过程中踩到并已回写文档的两个坑**（[ADR-0008](docs/adr/0008-server-side-snapshot-via-cron.md) 与 [`docs/server/nginx-and-cron.md`](docs/server/nginx-and-cron.md) 已修正模板）：
 

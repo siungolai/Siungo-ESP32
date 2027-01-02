@@ -176,7 +176,7 @@ constexpr int kBatDeadbandLowPct = 1;
 constexpr int kBatDeadbandLowMax = 10;  // 当前显示值 <= 此值时改用低电量死区
 
 // ---- WiFi ----
-// 凭据写在 gitignored 的 src/secrets.h，不在这里。
+// 凭据写在 gitignored 的 secrets/secrets.h，不在这里。
 constexpr uint32_t kWifiTickMs = 100;              // 状态机轮询间隔
 constexpr uint32_t kWifiAttemptTimeoutMs = 15000;  // 单次连接尝试多久算超时
 constexpr uint32_t kWifiBackoffMinMs = 5000;       // 第一次重试等 5 s
@@ -209,7 +209,7 @@ constexpr int64_t kTimeSanityEpoch = 1700000000;   // 2023-11-15，低于它说�
 // svc_wb / svc_ma12，见 ADR-0014）。设备端按字段名取值，不建偏移表。
 // 真实主机名是**资产**，不该跟着代码进公开仓库：六个探针里有一个是第三方主机
 // 加非标端口，写进来等于替别人广播「这个地址开放 11948」。所以这里只留占位符，
-// 真值放 gitignored 的 src/secrets.h。
+// 真值放 gitignored 的 secrets/secrets.h（issue #86 敏感信息文件夹）。
 // 没有 secrets.h 也能编译（走占位符）—— clone 下来想先看屏幕点亮，不该被凭据卡住。
 #if __has_include("secrets.h")
 #include "secrets.h"

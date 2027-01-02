@@ -3,7 +3,7 @@
 联网用 NTP 校准时钟，然后**每 1 秒**刷新屏幕，大号显示时间、下面显示日期与星期。
 挂在 **SSD1306**（128x64 I2C OLED）上。断电重连后自动重新对时。
 
-> ⚠️ **首次烧录前必须先建 `src/secrets.h`**（填 WiFi 名密码），否则编译不过。
+> ⚠️ **首次烧录前必须先建 `secrets/secrets.h`**（填 WiFi 名密码），否则编译不过。
 > 见下面「WiFi 配置」一节。
 
 ## 接线
@@ -30,17 +30,17 @@
 
 ```bash
 cd clock-oled
-cp src/secrets.h.example src/secrets.h   # Windows PowerShell: Copy-Item
+cp secrets/secrets.h.example secrets/secrets.h   # Windows PowerShell: Copy-Item
 ```
 
-然后编辑 `src/secrets.h`，把两个 `CHANGE_ME` 换成真实值：
+然后编辑 `secrets/secrets.h`，把两个 `CHANGE_ME` 换成真实值：
 
 ```c
 #define WIFI_SSID "你家的WiFi名"
 #define WIFI_PASS "你家的WiFi密码"
 ```
 
-> `secrets.h` 已在仓库根 `.gitignore` 里，**不会被提交**。
+> `secrets/secrets.h` 已在仓库根 `.gitignore` 里（`**/secrets/*` 排除），**不会被提交**。
 > ESP32-S3 **只支持 2.4GHz**，5GHz 的 SSID 连不上。
 
 ### 时区
@@ -89,7 +89,7 @@ cp src/secrets.h.example src/secrets.h   # Windows PowerShell: Copy-Item
 │--:--                         │
 │waiting for NTP               │
 │check WiFi in                 │
-│src/secrets.h                 │
+│secrets/secrets.h             │
 └──────────────────────────────┘
 ```
 
