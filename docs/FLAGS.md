@@ -14,4 +14,4 @@
 | `kNightForceTest` | `siungolai` | - | 2027-02-28 | off | active |
 | `kSoundSelfTest` | `siungolai` | - | 2027-02-28 | off | active |
 
-注：`blink3/src/main.cpp` 的 `ENABLE_ONBOARD_RGB`/`TIME_SCALE`/`ONBOARD_SELFTEST` 为宏（默认 1，记 `on`）；`rlcd-workbench/src/config.h` 的 5 个 `k*` 开关为 `constexpr bool`（默认 false，记 `off`，`kVoiceEchoTest` 由 issue #1 引入）。本文件为本地登记表，按 Owner 决定不入库。
+注：`blink3/src/main.cpp` 的 `ENABLE_ONBOARD_RGB`/`TIME_SCALE`/`ONBOARD_SELFTEST` 为宏（默认 1，记 `on`）；`rlcd-workbench/src/config.h` 的 5 个 `k*` 开关为 `constexpr bool`（默认 false，记 `off`，`kVoiceEchoTest` 由 issue #1 引入）。本文件为仓库登记表，随仓库版本控制，登记项变更随 PR 同步更新。
