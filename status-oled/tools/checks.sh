@@ -57,7 +57,11 @@ FAILED=0
 check_mac() {
   _range="${1:-}"
   if [ -n "$_range" ]; then
-    _diff=$(echo "$_range" | xargs git diff --unified=0 2>/dev/null)
+    # Intentionally unquoted: <diff-range> may hold several space-separated
+    # A..B ranges. Do not pipe through xargs -- it fails with "environment is
+    # too large for exec" on Windows shells with a big environment, and the
+    # swallowed error would turn the scan into a silent pass (issue #83).
+    _diff=$(git diff --unified=0 $_range 2>/dev/null)
   else
     _diff=$(git diff --cached -U0)
   fi
@@ -113,7 +117,11 @@ check_secrets() {
 check_creds() {
   _range="${1:-}"
   if [ -n "$_range" ]; then
-    _diff=$(echo "$_range" | xargs git diff --unified=0 2>/dev/null)
+    # Intentionally unquoted: <diff-range> may hold several space-separated
+    # A..B ranges. Do not pipe through xargs -- it fails with "environment is
+    # too large for exec" on Windows shells with a big environment, and the
+    # swallowed error would turn the scan into a silent pass (issue #83).
+    _diff=$(git diff --unified=0 $_range 2>/dev/null)
   else
     _diff=$(git diff --cached -U0)
   fi
